@@ -1,0 +1,11 @@
+{
+    "name": "adapter_core",
+    "version": "1.0.0",
+    "description": "The parts of the adapter that need no hardware",
+    "license": "MIT",
+    "frameworks": "*",
+    "platforms": "*",
+    "build": {
+        "flags": ["-Wall", "-Wextra"]
+    }
+}

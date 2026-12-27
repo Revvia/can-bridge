@@ -1,0 +1,37 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+enum class BusState : uint8_t {
+    Closed = 0,  // The CAN hardware did not start. Tries again every second.
+    Running = 1,
+    BusOff = 2,
+};
+
+struct Status {
+    bool streaming = false;
+    bool armed = false;
+    bool mtuTooSmall = false;
+    bool detecting = false;
+    // Read back from the hardware: it can't disturb the bus.
+    bool silent = false;
+    BusState bus = BusState::Closed;
+    bool normalMode = false;
+    uint16_t bitrateKbit = 0;
+    uint8_t txErrors = 0;
+    uint8_t rxErrors = 0;
+    uint16_t busOffCount = 0;
+    uint32_t received = 0;
+    uint32_t sent = 0;
+    uint32_t busErrors = 0;
+    uint32_t lostInDriver = 0;
+    uint32_t lostInStream = 0;
+    uint64_t uptimeUs = 0;
+};
+
+// The README has the format. New fields only go to the end.
+constexpr uint8_t kStatusVersion = 1;
+constexpr size_t kStatusSize = 38;
+
+void encodeStatus(const Status &status, uint8_t (&out)[kStatusSize]);

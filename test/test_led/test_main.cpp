@@ -1,0 +1,173 @@
+#include <unity.h>
+
+#include <algorithm>
+#include <functional>
+#include <string>
+
+#include "led_patterns.h"
+
+namespace {
+
+constexpr uint64_t kMs = 1000;
+
+char name(Color color) {
+    if (color == Color{0, 0, 0}) {
+        return '.';
+    }
+
+    if (color.blue > 0) {
+        return color.red > 0 ? 'P' : 'B';
+    }
+
+    if (color.red > 0) {
+        return color.green > 0 ? 'O' : 'R';
+    }
+
+    return 'G';
+}
+
+// One letter for every 100 ms, taken in the middle. Starts at 30 s.
+std::string show(LedPatterns &led, int count,
+                 const std::function<void(uint64_t)> &each = nullptr) {
+    std::string text;
+
+    for (int i = 0; i < count; i++) {
+        const uint64_t now = (30000 + i * 100 + 50) * kMs;
+
+        if (each) {
+            each(now);
+        }
+
+        text += name(led.at(now));
+    }
+
+    return text;
+}
+
+}  // namespace
+
+void setUp() {}
+void tearDown() {}
+
+void waiting_is_a_slow_blue_pulse() {
+    LedPatterns led;
+    TEST_ASSERT_EQUAL_STRING("BBBBBBBBBBBBBBBBBBBB..........",
+                             show(led, 30).c_str());
+    TEST_ASSERT_EQUAL_UINT8(LedPatterns::kBrightness, led.at(1000 * kMs).blue);
+    TEST_ASSERT_LESS_THAN(LedPatterns::kBrightness, led.at(500 * kMs).blue);
+}
+
+void waiting_shows_that_frames_arrive() {
+    LedPatterns led;
+    TEST_ASSERT_EQUAL_STRING(
+        "BBBBBBBBBBBBBBBBBBBB....GG....",
+        show(led, 30, [&](uint64_t now) { led.received(now); }).c_str());
+}
+
+void quiet_is_steady_blue() {
+    LedPatterns led;
+    led.setConnected(true);
+    TEST_ASSERT_EQUAL_STRING("BBBBBBBBBB", show(led, 10).c_str());
+}
+
+void receiving_flickers_at_the_same_speed_on_a_busy_bus() {
+    for (int perStep : {1, 1000}) {
+        LedPatterns led;
+        led.setConnected(true);
+        int changes = 0;
+        Color last = led.at(0);
+
+        for (uint64_t ms = 0; ms < 1000; ms++) {
+            for (int i = 0; i < perStep; i++) {
+                led.received(ms * kMs);
+            }
+
+            const Color color = led.at(ms * kMs);
+            TEST_ASSERT_TRUE(name(color) == 'G' || name(color) == '.');
+            changes += color != last;
+            last = color;
+        }
+
+        TEST_ASSERT_EQUAL(8, changes);
+    }
+}
+
+void receiving_ends_after_the_last_frame() {
+    LedPatterns led;
+    led.setConnected(true);
+    led.received(0);
+    TEST_ASSERT_EQUAL('G', name(led.at(LedPatterns::kReceivingUs - 200 * kMs)));
+    TEST_ASSERT_EQUAL('B', name(led.at(LedPatterns::kReceivingUs)));
+}
+
+void errors_blink_three_times() {
+    LedPatterns led;
+    led.setConnected(true);
+    led.busError(30000 * kMs);
+    // Also while frames arrive, and for two seconds
+    TEST_ASSERT_EQUAL_STRING(
+        "R.R.R..........R.R.R",
+        show(led, 20, [&](uint64_t now) { led.received(now); }).c_str());
+    TEST_ASSERT_EQUAL('B', name(led.at(33000 * kMs)));
+}
+
+void armed_blinks_twice() {
+    LedPatterns led;
+    led.setArmed(true);
+    TEST_ASSERT_EQUAL_STRING("P.P.......P.P.......", show(led, 20).c_str());
+}
+
+void every_sent_frame_shows_but_not_too_fast() {
+    LedPatterns led;
+    led.setConnected(true);
+    led.setArmed(true);
+    led.sent(30000 * kMs);
+    TEST_ASSERT_EQUAL_STRING("OOOO..", show(led, 6).c_str());
+
+    LedPatterns busy;
+    busy.setArmed(true);
+    TEST_ASSERT_EQUAL_STRING(
+        "OOOO..OOOO..",
+        show(busy, 12, [&](uint64_t now) { busy.sent(now); }).c_str());
+}
+
+void broken_hardware_is_steady_red() {
+    LedPatterns led;
+    led.setBroken(true);
+    led.setConnected(true);
+    TEST_ASSERT_EQUAL_STRING("RRRRRRRRRR", show(led, 10).c_str());
+}
+
+void never_brighter_than_the_limit() {
+    LedPatterns led;
+    uint8_t brightest = 0;
+
+    for (uint64_t ms = 1000; ms < 20000; ms += 7) {
+        led.setArmed(ms > 6000 && ms < 9000);
+        led.setConnected(ms > 4000);
+
+        if (ms == 9001) {
+            led.sent(ms * kMs);
+        }
+
+        const Color color = led.at(ms * kMs);
+        brightest = std::max({brightest, color.red, color.green, color.blue});
+    }
+
+    TEST_ASSERT_LESS_OR_EQUAL(LedPatterns::kBrightness, brightest);
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(waiting_is_a_slow_blue_pulse);
+    RUN_TEST(waiting_shows_that_frames_arrive);
+    RUN_TEST(quiet_is_steady_blue);
+    RUN_TEST(receiving_flickers_at_the_same_speed_on_a_busy_bus);
+    RUN_TEST(receiving_ends_after_the_last_frame);
+    RUN_TEST(errors_blink_three_times);
+    RUN_TEST(armed_blinks_twice);
+    RUN_TEST(every_sent_frame_shows_but_not_too_fast);
+    RUN_TEST(broken_hardware_is_steady_red);
+    RUN_TEST(never_brighter_than_the_limit);
+    return UNITY_END();
+}
