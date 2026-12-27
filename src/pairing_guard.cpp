@@ -6,6 +6,7 @@
 #include "nimble/nimble/host/include/host/ble_hs.h"
 #include "nimble/nimble/host/include/host/ble_store.h"
 #include "nimble/nimble/host/src/ble_gap_priv.h"
+#include "nimble/nimble/host/src/ble_hs_hci_priv.h"
 #include "nimble/nimble/host/src/ble_hs_pvcy_priv.h"
 
 // Every function of the library that is replaced. __real_x is the library's x.
@@ -18,7 +19,14 @@ int __real_ble_store_read_peer_sec(const ble_store_key_sec *key,
                                    ble_store_value_sec *bond);
 int __real_ble_store_write_our_sec(const ble_store_value_sec *bond);
 int __real_ble_store_write_peer_sec(const ble_store_value_sec *bond);
+int __real_ble_store_write_cccd(const ble_store_value_cccd *subscription);
+int __real_ble_store_delete_cccd(const ble_store_key_cccd *key);
+int __real_ble_store_write_csfc(const ble_store_value_csfc *features);
+int __real_ble_store_delete_csfc(const ble_store_key_csfc *key);
 }
+
+// The library would rewrite one half of a bond after each signed write.
+static_assert(MYNEWT_VAL(BLE_ATT_SVR_SIGNED_WRITE) == 0, "See platformio.ini");
 
 namespace {
 
@@ -54,11 +62,24 @@ int countBonds(int type) {
 
 struct PairingHooks {
     static void linkMayHaveBegun(uint16_t link) {
+        if (active == nullptr) {
+            return;
+        }
+
         ble_gap_conn_desc connection;
 
-        if (active != nullptr && ble_gap_conn_find(link, &connection) == 0) {
+        if (ble_gap_conn_find(link, &connection) == 0) {
             active->began(link);
+            return;
         }
+
+        // The library ignores a connection that arrives just after advertising was
+        // stopped, and the phone would wait for answers. ble_gap_terminate() only
+        // ends connections that the library knows.
+        const ble_hci_lc_disconnect_cp command = {link, BLE_ERR_REM_USER_CONN_TERM};
+        ble_hs_hci_cmd_tx(
+            BLE_HCI_OP(BLE_HCI_OGF_LINK_CTRL, BLE_HCI_OCF_DISCONNECT_CMD), &command,
+            sizeof(command), nullptr, 0);
     }
 
     static void linkEnded() {
@@ -66,6 +87,8 @@ struct PairingHooks {
             active->ended();
         }
     }
+
+    static bool trusted() { return active != nullptr && active->client() != 0; }
 
     static bool mayPair() { return active != nullptr && active->mayPair(); }
 
@@ -138,6 +161,30 @@ int __wrap_ble_store_write_our_sec(const ble_store_value_sec *bond) {
 
 int __wrap_ble_store_write_peer_sec(const ble_store_value_sec *bond) {
     return PairingHooks::storeOtherHalf(bond);
+}
+
+// Because the library says that every client is bonded, it would also store what a
+// refused one subscribes to (cccd) and which features it has (csfc), until there is no
+// room for others. Or it would change those of a known phone with the same address.
+// An honest phone is trusted before the library stores anything of this kind.
+int __wrap_ble_store_write_cccd(const ble_store_value_cccd *subscription) {
+    return PairingHooks::trusted() ? __real_ble_store_write_cccd(subscription)
+                                   : BLE_HS_EREJECT;
+}
+
+int __wrap_ble_store_delete_cccd(const ble_store_key_cccd *key) {
+    return PairingHooks::trusted() ? __real_ble_store_delete_cccd(key)
+                                   : BLE_HS_EREJECT;
+}
+
+int __wrap_ble_store_write_csfc(const ble_store_value_csfc *features) {
+    return PairingHooks::trusted() ? __real_ble_store_write_csfc(features)
+                                   : BLE_HS_EREJECT;
+}
+
+int __wrap_ble_store_delete_csfc(const ble_store_key_csfc *key) {
+    return PairingHooks::trusted() ? __real_ble_store_delete_csfc(key)
+                                   : BLE_HS_EREJECT;
 }
 
 }  // extern "C"
@@ -254,7 +301,6 @@ bool PairingGuard::encryptionChanged(uint16_t link) {
         return false;
     }
 
-    ble_hs_cfg.sm_bonding = 0;
     const auto &state = connection.sec_state;
     std::lock_guard<std::mutex> guard(mutex_);
     const bool wasTrusted = pairing_.client() != 0;
@@ -265,7 +311,6 @@ bool PairingGuard::encryptionChanged(uint16_t link) {
 
 void PairingGuard::began(uint16_t link) {
     owner_->linkBegan();
-    ble_hs_cfg.sm_bonding = 0;
 
     {
         std::lock_guard<std::mutex> guard(mutex_);
@@ -276,7 +321,6 @@ void PairingGuard::began(uint16_t link) {
 }
 
 void PairingGuard::ended() {
-    ble_hs_cfg.sm_bonding = 0;
     hideBondOnce = false;
     halfStored_ = false;
 
@@ -297,12 +341,8 @@ bool PairingGuard::mayPair() {
     }
 
     std::lock_guard<std::mutex> guard(mutex_);
-    const bool allowed =
-        pairing_.mayPair(toPeer(connection.peer_id_addr), owner_->now());
-    // Bonding is off until a request is allowed.
-    ble_hs_cfg.sm_bonding = allowed;
 
-    return allowed;
+    return pairing_.mayPair(toPeer(connection.peer_id_addr), owner_->now());
 }
 
 bool PairingGuard::store(const ble_store_value_sec &bond) {
@@ -328,7 +368,8 @@ bool PairingGuard::store(const ble_store_value_sec &bond) {
 }
 
 bool PairingGuard::storeOtherHalf(const ble_store_value_sec &bond) {
-    // The library goes on after the first half was refused.
+    // The library goes on after the first half was refused. A bond that the phone
+    // already had must stay then, and storeFailed() would delete it.
     if (!halfStored_) {
         return false;
     }

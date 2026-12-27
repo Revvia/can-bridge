@@ -65,7 +65,7 @@ bug (`CONFIG_TWAI_ERRATA_FIX_LISTEN_ONLY_DOM=y`). After moving, check again:
 - the measurements of silence and power-on above
 - every setting for NimBLE in `platformio.ini`, in the built program and not only in the
   file
-- the rules about pairing. They depend on seven functions inside NimBLE that
+- the rules about pairing. They depend on the functions inside NimBLE that
   `pairing_guard.cpp` replaces, and on when NimBLE calls them. So after every update of
   NimBLE, too: `pio test -e nimble` runs them with NimBLE's own code, and
   `.github/workflows/test.yml` checks that they are in the built firmware.

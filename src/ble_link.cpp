@@ -42,9 +42,9 @@ void BleLink::begin() {
     NimBLEDevice::setDeviceCallbacks(this);
 
     // No code to type in, and only LE Secure Connections: the build has no legacy
-    // pairing. Bonding is off until PairingGuard allows a request.
+    // pairing. PairingGuard decides who may pair.
     NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
-    NimBLEDevice::setSecurityAuth(false, false, true);
+    NimBLEDevice::setSecurityAuth(true, false, true);
 
     // Turning on notifications needs encryption, too.
     ble_gatts_set_clt_cfg_perm_flags(BLE_ATT_F_READ | BLE_ATT_F_READ_ENC |

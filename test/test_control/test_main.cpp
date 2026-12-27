@@ -718,6 +718,11 @@ void trusted_clients_stay_and_keep_their_bond() {
     pairing.secured(true, false, 7);
     TEST_ASSERT_EQUAL_UINT32(client, pairing.client());
     TEST_ASSERT_FALSE(pairing.mustDisconnect(1000 * kSecond));
+    // It asks to pair, uses its old key and then goes on with pairing.
+    pairing.connected(1);
+    TEST_ASSERT_TRUE(pairing.mayPair(kPeer, 2));
+    pairing.secured(true, true, 16);
+    TEST_ASSERT_FALSE(pairing.mayStore(kPeer, 16));
 }
 
 void weak_links_are_not_trusted() {

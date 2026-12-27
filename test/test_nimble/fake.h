@@ -32,6 +32,8 @@ struct Fake {
     bool phone_list_full;
     // The flash fails after this many more changes. Negative: never.
     int flash_changes_left;
+    // Runs once, right after the next change of the flash was tried.
+    void (*at_flash_change)(void);
 };
 
 extern struct Fake fake;

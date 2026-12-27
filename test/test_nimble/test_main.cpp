@@ -134,7 +134,7 @@ void startAdapter() {
     services[0].characteristics = characteristics;
 
     ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
-    ble_hs_cfg.sm_bonding = 0;
+    ble_hs_cfg.sm_bonding = 1;
     ble_hs_cfg.sm_mitm = 0;
     ble_hs_cfg.sm_sc = 1;
     ble_hs_cfg.sm_sc_only = 0;
@@ -154,7 +154,7 @@ void startAdapter() {
 
 bool trusted() { return adapter->guard.client() != 0; }
 
-int countBondsIn(int type) {
+int countStored(int type) {
     int count = -1;
     TEST_ASSERT_EQUAL(0, __real_ble_store_util_count(type, &count));
 
@@ -162,9 +162,9 @@ int countBondsIn(int type) {
 }
 
 int bonds() {
-    const int count = countBondsIn(BLE_STORE_OBJ_TYPE_OUR_SEC);
+    const int count = countStored(BLE_STORE_OBJ_TYPE_OUR_SEC);
     // Never half a bond
-    TEST_ASSERT_EQUAL(count, countBondsIn(BLE_STORE_OBJ_TYPE_PEER_SEC));
+    TEST_ASSERT_EQUAL(count, countStored(BLE_STORE_OBJ_TYPE_PEER_SEC));
 
     return count;
 }
@@ -301,6 +301,18 @@ struct Phone {
     bool reads() const {
         const uint8_t request[] = {0x0a, uint8_t(statusHandle & 0xff),
                                    uint8_t(statusHandle >> 8)};
+        fake.attribute_size = 0;
+        phone_sends(CHANNEL_ATTRIBUTES, request, sizeof(request));
+        TEST_ASSERT_GREATER_THAN(0, fake.attribute_size);
+
+        return fake.attribute[0] != kAttributeError;
+    }
+
+    // Turns notifications of the status on or off. Returns true when it may.
+    bool subscribes(bool on = true) const {
+        const uint16_t handle = statusHandle + 1;
+        const uint8_t request[] = {0x12, uint8_t(handle & 0xff),
+                                   uint8_t(handle >> 8), on, 0};
         fake.attribute_size = 0;
         phone_sends(CHANNEL_ATTRIBUTES, request, sizeof(request));
         TEST_ASSERT_GREATER_THAN(0, fake.attribute_size);
@@ -470,6 +482,23 @@ void a_failed_connection_changes_nothing() {
     TEST_ASSERT_TRUE(trusted());
 }
 
+// The controller had accepted the connection just before it was told to stop. The
+// library then ignores it, so the phone would wait for answers that never come.
+void a_connection_that_the_library_ignores_is_ended() {
+    TEST_ASSERT_EQUAL(0, ble_gap_adv_stop());
+    fake.advertising = true;
+    const uint8_t address[6] = {9, 9, 9, 9, 9, 9};
+    radio_connect(BLE_ADDR_PUBLIC, address);
+    TEST_ASSERT_TRUE(fake.terminating);
+    TEST_ASSERT_EQUAL(0, adapter->began);
+    TEST_ASSERT_EQUAL_HEX16(PairingGuard::kNoLink, adapter->guard.link());
+    loopFor(kSecond);
+    TEST_ASSERT_FALSE(fake.terminating);
+    TEST_ASSERT_EQUAL(0, adapter->ended);
+    TEST_ASSERT_TRUE(fake.advertising);
+    TEST_ASSERT_TRUE(pairedPhone(0xa1).comesBack());
+}
+
 void silent_clients_have_to_go() {
     // It answers nothing, only half, with an error, or everything.
     for (int answers = 0; answers < 4; answers++) {
@@ -635,6 +664,19 @@ void the_old_bond_stays_until_a_new_one_is_complete() {
     }
 }
 
+void a_known_phone_is_asked_for_its_key_after_a_failed_attempt() {
+    Phone owner = pairedPhone(0xa1);
+    adapter->guard.openWindow();
+    Phone other(0xa1);
+    other.connect();
+    TEST_ASSERT_EQUAL(kPairResponse, other.ask());
+    other.disconnect();
+    owner.connect();
+    TEST_ASSERT_FALSE(owner.reads());
+    // Not that it has to pair
+    TEST_ASSERT_EQUAL(BLE_ATT_ERR_INSUFFICIENT_ENC, fake.attribute[4]);
+}
+
 void pairing_again_replaces_the_bond_also_in_flash() {
     Phone phone = pairedPhone(0xa1);
     pairedPhone(0xa2);
@@ -684,6 +726,63 @@ void a_changing_address_is_no_problem() {
     }
 }
 
+void refused_phones_change_nothing_that_is_stored() {
+    Phone owner = pairedPhone(0xa1);
+    owner.connect();
+    TEST_ASSERT_TRUE(owner.encrypt());
+    TEST_ASSERT_TRUE(owner.subscribes());
+    owner.disconnect();
+    adapter->guard.openWindow();
+    // What the library calls when a phone says that it has other features
+    ble_store_key_csfc features = {};
+    memcpy(features.peer_addr.val, owner.identity, sizeof(owner.identity));
+
+    // More than there is room for. The last one says that it is the owner.
+    for (uint8_t number = 0x20; number <= 0x48; number++) {
+        Phone refused(number);
+        refused.keySize = 7;
+
+        if (number == 0x48) {
+            memcpy(refused.identity, owner.identity, sizeof(owner.identity));
+        }
+
+        refused.connect();
+        TEST_ASSERT_FALSE(refused.pair());
+        TEST_ASSERT_FALSE(refused.subscribes());
+        TEST_ASSERT_FALSE(refused.subscribes(false));
+        TEST_ASSERT_EQUAL(BLE_HS_EREJECT, ble_store_delete_csfc(&features));
+        refused.disconnect();
+        TEST_ASSERT_EQUAL(1, countStored(BLE_STORE_OBJ_TYPE_CCCD));
+        TEST_ASSERT_EQUAL(1, countStored(BLE_STORE_OBJ_TYPE_CSFC));
+    }
+
+    TEST_ASSERT_TRUE(adapter->guard.windowOpen());
+
+    // An honest one may also subscribe before its pairing is complete.
+    for (const bool early : {false, true}) {
+        Phone phone(0xa2 + early);
+        adapter->guard.openWindow();
+        phone.connect();
+        TEST_ASSERT_EQUAL(kPairResponse, phone.ask());
+        phone.sendPublicKey();
+        phone.agreeOnKey();
+        TEST_ASSERT_TRUE(!early || phone.subscribes());
+        phone.sendIdentity();
+        TEST_ASSERT_TRUE(early || phone.subscribes());
+        phone.disconnect();
+        TEST_ASSERT_EQUAL(2 + early, countStored(BLE_STORE_OBJ_TYPE_CCCD));
+        TEST_ASSERT_EQUAL(2 + early, countStored(BLE_STORE_OBJ_TYPE_CSFC));
+    }
+
+    restart();
+    TEST_ASSERT_EQUAL(3, countStored(BLE_STORE_OBJ_TYPE_CCCD));
+    owner.connect();
+    TEST_ASSERT_TRUE(owner.encrypt());
+    TEST_ASSERT_TRUE(owner.subscribes(false));
+    TEST_ASSERT_EQUAL(2, countStored(BLE_STORE_OBJ_TYPE_CCCD));
+    TEST_ASSERT_EQUAL(0, ble_store_delete_csfc(&features));
+}
+
 void known_phone_does_not_use_up_the_window() {
     Phone phone = pairedPhone(0xa1);
     adapter->guard.openWindow();
@@ -728,6 +827,25 @@ void another_window_or_forgetting_stops_a_pairing() {
             TEST_ASSERT_FALSE(phone.comesBack());
         }
     }
+}
+
+// The button acts on the other core, so also between the two halves of a bond.
+void another_window_between_the_halves_of_a_bond_stops_it() {
+    adapter->guard.openWindow();
+    Phone phone(0xa1);
+    phone.connect();
+    TEST_ASSERT_EQUAL(kPairResponse, phone.ask());
+    phone.sendPublicKey();
+    phone.agreeOnKey();
+    fake.at_flash_change = [] { adapter->guard.openWindow(); };
+    phone.sendIdentity();
+    TEST_ASSERT_NULL(fake.at_flash_change);
+    TEST_ASSERT_FALSE(trusted());
+    TEST_ASSERT_EQUAL(0, bonds());
+    TEST_ASSERT_EQUAL(0, flash_bonds());
+    TEST_ASSERT_FALSE(adapter->guard.takePaired());
+    phone.disconnect();
+    TEST_ASSERT_FALSE(phone.comesBack());
 }
 
 void forgetting_leaves_nothing() {
@@ -826,6 +944,26 @@ void a_broken_flash_is_reported_and_trusted_with_nothing() {
     }
 }
 
+// The old key would work again after the next start.
+void a_bond_that_flash_keeps_is_not_replaced() {
+    pairedPhone(0xa1);
+    Phone phone(0xa1);
+    adapter->guard.openWindow();
+    phone.connect();
+    TEST_ASSERT_EQUAL(kPairResponse, phone.ask());
+    phone.sendPublicKey();
+    phone.agreeOnKey();
+    // Only the first change fails: deleting the old bond.
+    fake.flash_changes_left = 0;
+    fake.at_flash_change = [] { fake.flash_changes_left = -1; };
+    phone.sendIdentity();
+    TEST_ASSERT_EQUAL(-1, fake.flash_changes_left);
+    TEST_ASSERT_FALSE(trusted());
+    TEST_ASSERT_FALSE(adapter->guard.takePaired());
+    phone.disconnect();
+    TEST_ASSERT_EQUAL(0, bonds());
+}
+
 // Then the phone's changing address isn't recognized, but it has paired.
 void a_full_list_in_the_controller_does_not_break_the_bond() {
     fake.phone_list_full = true;
@@ -856,6 +994,7 @@ int main() {
     RUN_TEST(nothing_stays_from_a_connection_that_was_never_reported);
     RUN_TEST(advertises_again_after_every_kind_of_end);
     RUN_TEST(a_failed_connection_changes_nothing);
+    RUN_TEST(a_connection_that_the_library_ignores_is_ended);
     RUN_TEST(silent_clients_have_to_go);
     RUN_TEST(either_number_of_a_connection_works);
     RUN_TEST(one_window_gives_one_bond_whatever_fails_before);
@@ -864,14 +1003,18 @@ int main() {
     RUN_TEST(phones_without_bonding_are_not_trusted);
     RUN_TEST(impossible_identities_are_never_stored);
     RUN_TEST(the_old_bond_stays_until_a_new_one_is_complete);
+    RUN_TEST(a_known_phone_is_asked_for_its_key_after_a_failed_attempt);
     RUN_TEST(pairing_again_replaces_the_bond_also_in_flash);
     RUN_TEST(a_changing_address_is_no_problem);
+    RUN_TEST(refused_phones_change_nothing_that_is_stored);
     RUN_TEST(known_phone_does_not_use_up_the_window);
     RUN_TEST(another_window_or_forgetting_stops_a_pairing);
+    RUN_TEST(another_window_between_the_halves_of_a_bond_stops_it);
     RUN_TEST(forgetting_leaves_nothing);
     RUN_TEST(forgetting_waits_for_a_bond_that_is_being_stored);
     RUN_TEST(nobody_who_connects_while_forgetting_gets_in);
     RUN_TEST(a_broken_flash_is_reported_and_trusted_with_nothing);
+    RUN_TEST(a_bond_that_flash_keeps_is_not_replaced);
     RUN_TEST(a_full_list_in_the_controller_does_not_break_the_bond);
     RUN_TEST(a_full_store_refuses_and_keeps_everything);
     return UNITY_END();

@@ -27,7 +27,7 @@ static int find(const char *key) {
     return -1;
 }
 
-static bool flash_fails(void) {
+static bool flash_fails_now(void) {
     if (fake.flash_changes_left < 0) {
         return false;
     }
@@ -39,6 +39,18 @@ static bool flash_fails(void) {
     fake.flash_changes_left -= 1;
 
     return false;
+}
+
+static bool flash_fails(void) {
+    const bool fails = flash_fails_now();
+    void (*const once)(void) = fake.at_flash_change;
+    fake.at_flash_change = NULL;
+
+    if (once != NULL) {
+        once();
+    }
+
+    return fails;
 }
 
 void flash_erase(void) { memset(flash, 0, sizeof(flash)); }
@@ -215,6 +227,7 @@ int __wrap_ble_hs_hci_cmd_tx(uint16_t opcode, const void *command, uint8_t size,
             fake.advertising = bytes[0] != 0;
             break;
         case BLE_HCI_OP(BLE_HCI_OGF_LINK_CTRL, BLE_HCI_OCF_DISCONNECT_CMD):
+            assert(get_le16(bytes) == fake.link);
             fake.terminating = true;
             break;
         case BLE_HCI_OP(BLE_HCI_OGF_LE, BLE_HCI_OCF_LE_LT_KEY_REQ_REPLY):
