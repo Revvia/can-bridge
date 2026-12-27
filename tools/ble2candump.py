@@ -6,29 +6,32 @@ usage: ble2candump.py [recording] > bike.log
 The recording has the notifications of the frame characteristic, either as the
 plain bytes one after another, or as text with one notification in hex per line.
 In text, only the longest run of hex bytes in a line is used, so times and other
-text around it are fine. Reports lost frames on stderr.
+text around it are fine. Other values are skipped. Reports lost frames on stderr.
 """
 
 import re
 import struct
 import sys
 
+VERSION = 0xC1
 HEADER = struct.Struct("<BBIIQ")
 HEX_RUN = re.compile(rb"(?:\b|0x)[0-9a-fA-F]{2}(?:[ :-]?[0-9a-fA-F]{2}){17,}\b")
 
 
 def to_bytes(recording):
     """Accepts plain bytes or text with hex."""
-    if recording[:1] == b"\x01":
+    if recording[:1] == b"\xc1":
         return recording
 
     lines = [HEX_RUN.findall(line) for line in recording.splitlines()]
-
-    return b"".join(
+    values = [
         bytes.fromhex(re.sub(rb"^0x|[ :-]", b"", max(runs, key=len)).decode())
         for runs in lines
         if runs
-    )
+    ]
+
+    # Logs can also have status messages.
+    return b"".join(value for value in values if value[0] == VERSION)
 
 
 def packets(data):
@@ -39,7 +42,7 @@ def packets(data):
         try:
             version, count, sequence, lost, time = HEADER.unpack_from(data, at)
 
-            if version != 1:
+            if version != VERSION:
                 raise ValueError(f"unknown packet at byte {at}")
 
             at += HEADER.size

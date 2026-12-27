@@ -8,7 +8,9 @@
 // Packs recorded frames into Bluetooth notifications. The README has the format.
 class FrameStream {
 public:
-    static constexpr uint8_t kFormatVersion = 1;
+    // The first byte. Not 1, so that a log that also has status messages, which
+    // begin with 1, can be sorted out later.
+    static constexpr uint8_t kFormatVersion = 0xc1;
     static constexpr size_t kHeaderSize = 18;
     static constexpr size_t kMaxRecordSize = 15;
     // With less room than this, not every frame fits and nothing is sent.
