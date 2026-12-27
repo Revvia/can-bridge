@@ -29,6 +29,8 @@ touches the vehicle.
 
 - **Only 5 V.** The adapter must never get the voltage of the vehicle's battery, or
   12 V.
+- **The vehicle's battery can have a voltage that kills**, above all when it is over 60 V.
+  Switch it off before you touch any wire.
 - **Never have two supplies at once.** The 5 V from the vehicle and a computer's USB-C
   feed the same line inside, and the vehicle's ground would be connected to the
   computer. Disconnect one before you connect the other.
@@ -49,6 +51,8 @@ touches the vehicle.
   contents list for the AtomS3-Lite has **no Grove cable**, so it may not be included.
 - A multimeter
 - A USB-C cable that carries data, for flashing
+- For [the check that it is silent](#is-it-really-silent): a USB CAN adapter, two resistors
+  of 120 ohms and some wire
 
 M5Stack rates the AtomS3-Lite for 0 to 40 °C. Treat the CAN base the same; its page
 has no number. Don't leave them on the vehicle in frost or in summer sun.
@@ -66,10 +70,13 @@ python3 -m venv ~/.platformio/penv
 
 If `pio` stopped working after an update of Python (`No module named 'platformio'`),
 add `--clear` to the first command. It empties that one folder and nothing else. A
-`pio` that was a link into this folder then works again. Otherwise write the long path.
+`pio` that was a link into this folder then works again.
 
 On Linux, uploading also needs PlatformIO's
 [udev rules](https://docs.platformio.org/en/latest/core/installation/udev-rules.html).
+
+Then, in the folder of this project. **If `pio` isn't found, write
+`~/.platformio/penv/bin/pio` instead.**
 
 ```sh
 pio test -e native -e nimble          # tests, no hardware needed
@@ -136,7 +143,7 @@ wrong bit rate, or what happens while it is switched on. That needs one of these
 
 ## Wiring
 
-Four things have to be connected:
+Do these steps in their order. Four things have to be connected in the end:
 
 | From the vehicle | To |
 | --- | --- |
@@ -145,26 +152,68 @@ Four things have to be connected:
 | 5 V | the adapter's 5 V |
 | Ground of the 5 V | the adapter's ground |
 
-The label of the base's terminal says H, L, X, G. **Leave X and G empty.** G is only for a
-cable's shield. It is not a ground: inside the base, it reaches the ground of the CAN side
-only through 1 megaohm.
+**The vehicle's battery can have a voltage that kills**, above all when it is over 60 V.
+Switch it off before you touch any wire. Where a step needs the vehicle switched on, touch
+the wires only with the tips of the multimeter, and switch it off again afterwards.
 
-**Go by the letters H and L, not by the colors.** M5Stack's label has H on blue and L on
-green. In a USB cable, the *green* wire usually is data +, and it goes to H in the
-example below. So green doesn't go to green.
+### 1. Find the four wires
 
-### First check the 5 V
+#### Example: Sondors Metacycle
 
-Before anything is connected to the adapter: power only the vehicle's side, and measure at
-the bare wires. The 5 V wire must have about 5 V against ground, not the other way around,
-and not more than 5.5 V. Then switch off and unplug it.
+The USB port in the phone compartment of this motorcycle has CAN on its data wires, as
+owners [found out](https://metacyclopedia.github.io/connect-through-usb-port/). They
+report 250 kbit/s. On some, the port only has the two power contacts. Then this can't
+work.
 
-### 5 V and ground
+Cut a USB cable and keep the end with the USB-A plug. Keep the bare wires apart. Cheap
+cables use other colors, so find out with the multimeter which wire belongs to which of the
+four contacts, with nothing plugged in:
 
-Either way, disconnect USB-C first.
+| Contact | Usual color | Goes to |
+| --- | --- | --- |
+| 1, outside, +5 V | Red | 5 V of the adapter |
+| 2, data - | White | CAN base, **L** |
+| 3, data + | Green | CAN base, **H** |
+| 4, outside, ground | Black | Ground of the adapter |
 
-- **Grove cable**, in the port of the AtomS3-Lite: red is 5 V and black is ground.
-  Insulate yellow and white, each by itself. Check the colors with the multimeter.
+The two outer contacts are the supply. Step 2 shows which of them is contact 1. The
+contacts are counted from there.
+
+#### Other vehicles
+
+Find CAN H, CAN L and ground in the wiring diagram of your controller or vehicle and not by
+trying.
+
+If the vehicle has no 5 V, you need a converter to 5 V that is made for the battery's full
+voltage. A USB power bank with a normal cable in the adapter's USB-C should also work. Then
+leave out the 5 V and the ground in the steps below, because it is the only supply. Neither
+was tried.
+
+The bit rate must be checked later, when [recording](#recording): a start is always at
+250 kbit/s, and the adapter can find 125, 250, 500 and 1000.
+
+### 2. Check the 5 V
+
+Nothing is connected to the adapter yet. The bare wires don't touch each other or anything
+else.
+
+1. Park the vehicle. Connect only the vehicle's side: for the Metacycle, plug the cut cable
+   into its USB port. For a converter, connect only its input. Switch the vehicle on.
+2. Measure between the 5 V wire and ground. It must be about 5 V, not the other way around,
+   and not more than 5.5 V. On the cut USB cable, the outer contact with +5 V is contact 1.
+3. Switch the vehicle off and unplug the cable, or switch the battery off.
+
+If it isn't about 5 V, stop here.
+
+### 3. Connect 5 V and ground
+
+Disconnect USB-C first. Use one of these two ways:
+
+- **Grove cable**, in the port of the AtomS3-Lite: red is 5 V and black is ground. Cut off
+  one plug and insulate yellow and white, each by itself. To check the colors, plug it in
+  and connect only USB-C for a moment: red should have about 5 V against black. That wasn't
+  tried. Disconnect USB-C again. Then connect red to the 5 V wire and black to the ground
+  wire, and insulate both connections.
 - **Soldering**: the CAN base's
   [schematic](https://docs.m5stack.com/en/atom/Atomic%20CAN%20Base) has 5 V on pin 3
   and ground on pin 4 of its 4-pin header (P2). In M5Stack's photo, the board has a hole
@@ -175,36 +224,34 @@ Either way, disconnect USB-C first.
   the wires carefully, and make sure that they can't move.
 
 The 5 V go straight to the inside of the adapter through both ways, without a diode. That
-is why there must never be two supplies.
+is why there must never be two supplies. From now on, connect USB-C only when the cable
+isn't connected to the vehicle.
 
-### Checks before connecting
+### 4. Connect CAN H and CAN L
+
+The label of the base's terminal says H, L, X, G. **Leave X and G empty.** G is only for a
+cable's shield. It is not a ground: inside the base, it reaches the ground of the CAN side
+only through 1 megaohm.
+
+**Go by the letters H and L, not by the colors.** M5Stack's label has H on blue and L on
+green. In a USB cable, the *green* wire usually is data +, and for the Metacycle it goes to
+H. So green doesn't go to green.
+
+### 5. Check before connecting
 
 With nothing powered and nothing plugged in, with the multimeter:
 
-1. Each wire reaches the terminal or pin that you mean.
+1. Each wire goes from the right contact on the vehicle's side to the terminal or pin that
+   you mean.
 2. No two of the four wires are connected to each other. Between H and L there can be a
    resistance of the CAN base, but not nearly 0.
 
-### Example: Sondors Metacycle
+Then plug the AtomS3-Lite onto the CAN base again, all the way. Go on with
+[recording](#recording).
 
-The USB port in the phone compartment of this motorcycle has CAN on its data wires, as
-owners [found out](https://metacyclopedia.github.io/connect-through-usb-port/). They
-report 250 kbit/s. On some, the port only has the two power contacts. Then this can't
-work.
+### Metacycle: the blue programming cable at the same time
 
-Cut a USB cable and keep the end with the USB-A plug. Cheap cables use other colors, so
-find out with the multimeter which wire belongs to which of the four contacts. The two
-outer contacts are the supply. To know which of them is contact 1, plug the cable into the
-parked motorcycle with the bare wires apart, and measure: it is the one with +5 V.
-
-| Contact | Usual color | Goes to |
-| --- | --- | --- |
-| 1, outside, +5 V | Red | 5 V of the adapter |
-| 2, data - | White | CAN base, **L** |
-| 3, data + | Green | CAN base, **H** |
-| 4, outside, ground | Black | Ground of the adapter |
-
-To connect the blue programming cable at the same time, use a **passive splitter**: one
+This is only needed to record what the Votol software does. Use a **passive splitter**: one
 plug, two sockets, nothing else inside. A USB hub doesn't work, because these wires
 don't carry USB here. Many splitters carry data to only one socket, so check it before,
 with nothing plugged in:
@@ -213,27 +260,14 @@ with nothing plugged in:
   **both** sockets. The two in the middle matter most: they are CAN.
 - No contact is connected to another one.
 
-The splitter's plug goes only into the motorcycle. Leave the red and the black wire of
+The splitter's plug goes only into the vehicle. Leave the red and the black wire of
 the blue cable insulated, as always.
-
-With the Votol software and the blue cable, these steps are good for a
-[recording](#recording): connect, read the settings, and let it show live values for a
-while.
-
-### Other vehicles
-
-**The battery of such a vehicle can have a voltage that kills**, above all when it is over
-60 V. Find CAN H, CAN L and ground in the wiring diagram of your controller or vehicle and
-not by trying, and switch the battery off before you touch any wire.
-
-The bit rate must be checked, too: a start is always at 250 kbit/s, and the adapter can
-find 125, 250, 500 and 1000. If the vehicle has no 5 V, you need a converter to 5 V that is
-made for the battery's full voltage. A USB power bank should also work. Neither was tried.
 
 ## Recording
 
-1. The vehicle is parked. Connect the adapter, then switch the vehicle on. Without
-   power, the controller says nothing.
+1. The vehicle is parked and switched off, and nothing is in the adapter's USB-C, except
+   a power bank when that is the only supply. Connect the adapter to the vehicle, then
+   switch the vehicle on. Without power, the controller says nothing.
 2. In nRF Connect, connect to "BLE Adapter". On Android, **request an MTU of 517**. With
    the smallest MTU, frames don't fit and nothing is sent.
 3. Turn on notifications of the command characteristic, the status and the frames.
@@ -243,11 +277,15 @@ made for the battery's full voltage. A USB power bank should also work. Neither 
 5. Look at the status: `01-10-01-00-FA-00-...` means that it only listens, is running at
    250 kbit/s and has no filter. The second byte is `14` when the MTU is too small: repeat
    step 2. Other bit rates are `7D-00` (125), `F4-01` (500) and `E8-03` (1000).
-6. Write `03 00` to the command characteristic. Frames begin to arrive, and the second byte
+6. To [record only some IDs](#recording-only-some-ids), send the list now. Without one,
+   everything is recorded.
+7. Write `03 00` to the command characteristic. Frames begin to arrive, and the second byte
    of the status becomes `11`.
-7. First record a minute while nothing else happens. Then do what you want to see, and
-   note the time of each step.
-8. Write `04` to stop. Save the log and convert it:
+8. First record a minute while nothing else happens. Then do what you want to see, and
+   note the time of each step. With the Votol software and
+   [the blue cable](#metacycle-the-blue-programming-cable-at-the-same-time), these steps are
+   good: connect, read the settings, and let it show live values for a while.
+9. Write `04` to stop. Save the log and convert it:
 
    ```sh
    tools/ble2candump.py log.txt > recording.log
@@ -289,8 +327,11 @@ equally frequent IDs on the full 1 Mbit/s bus need only about 25 kB/s.
 
 There are two kinds of lists: record **only the listed IDs**, or record **all except the
 listed IDs**. One list is of one kind. It has up to 32 entries, and each is a single ID or a
-range. They can have gaps between them. After a start, there is no list and everything is
-recorded.
+range. They can have gaps between them.
+
+Send the list just before you start the frames, which is step 6 of [recording](#recording).
+**It is gone after every start of the adapter**, so also when the vehicle was switched off
+and gives the adapter its power. Then everything is recorded until you send it again.
 
 The list is sent in steps, and nothing changes before the last one:
 
@@ -374,8 +415,9 @@ There is no code. **Holding the button is what allows pairing.** Each time allow
 phone, and then the time is over, whatever failed before. Up to 8 phones are remembered,
 and they reconnect without the button. Outside the pairing time, no phone is added, and
 none can take the place of a known one. The exception is a pairing that began in time: it
-may finish up to 40 seconds later, so that there is time for the question on the phone. Only a paired phone with an encrypted connection can read anything
-or send commands. Others are disconnected after some seconds.
+may finish up to 40 seconds later, so that there is time for the question on the phone.
+Only a paired phone with an encrypted connection can read anything or send commands.
+Others are disconnected after some seconds.
 
 What remains:
 
@@ -506,7 +548,8 @@ Only the logic was tested, on a computer. These need the real parts:
   really refused outside the pairing time, and that known phones reconnect.
 - That Bluetooth connections only get the numbers 0 and 1. The library has room for no
   others. USB shows the number: `# Bluetooth connection 0`.
-- That another phone can connect again after every kind of lost connection
+- That another phone can connect again after every kind of lost connection, and after
+  all phones were forgotten
 - That the adapter is really silent, and what happens while it is switched on
 - How many frames per second Bluetooth can carry
 - That the log of nRF Connect can be converted. The tests use the format of a log in
