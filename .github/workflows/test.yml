@@ -24,11 +24,15 @@ jobs:
           key: platformio-${{ hashFiles('platformio.ini') }}
       - run: pip install platformio==6.1.18
       - run: python3 -m unittest discover tools
-      - run: pio test -e native
+      - run: pio test -e native -e nimble
       - run: pio run
-      # The firmware can only refuse to pair when the library calls this function.
-      - name: Check that pairing can be refused
+      # The rules about pairing only work when the library calls these functions.
+      - name: Check that the library asks about pairing
         run: |
           objdump=$(ls ~/.platformio/packages/toolchain-xtensa-esp32s3/bin/*-objdump)
-          "$objdump" -d .pio/build/atoms3-lite/firmware.elf |
-            grep -q "call.*<__wrap_ble_store_util_count>"
+          "$objdump" -d .pio/build/atoms3-lite/firmware.elf > firmware.txt
+          for name in $(sed -n 's/^    -Wl,--wrap=//p' platformio.ini |
+              grep -v '^ble_hs_hci_cmd_tx$'); do
+            grep -q "call.*<__wrap_$name>" firmware.txt ||
+              { echo "Nothing calls $name"; exit 1; }
+          done

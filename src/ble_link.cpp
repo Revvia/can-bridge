@@ -1,6 +1,8 @@
 #include "ble_link.h"
 
+#include <Arduino.h>
 #include <esp_timer.h>
+#include <nvs.h>
 
 #include <algorithm>
 #include <cstring>
@@ -25,39 +27,22 @@ constexpr size_t kNotificationHeader = 3;
 constexpr int kReservedBuffers = 6;
 // The library refuses to use a passkey above 999999.
 constexpr uint32_t kNoPasskey = UINT32_MAX;
-
-uint64_t now() { return static_cast<uint64_t>(esp_timer_get_time()); }
+// Where the library stores bonds
+constexpr char kFlashSpace[] = "nimble_bond";
 
 }  // namespace
 
-// The library has no setting to refuse pairing. Without a bond it would accept
-// anyone, and with one it would replace it. But it counts the stored bonds before
-// it does anything else with a request, and an error there refuses the request.
-// The linker puts this function in between (see platformio.ini).
-extern "C" int __real_ble_store_util_count(int type, int *count);
-
-extern "C" int __wrap_ble_store_util_count(int type, int *count) {
-    if (!BleLink::allowPairing()) {
-        return BLE_HS_EREJECT;
-    }
-
-    return __real_ble_store_util_count(type, count);
-}
-
 extern "C" void ble_gatts_set_clt_cfg_perm_flags(uint8_t flags);
 
-BleLink *BleLink::instance_ = nullptr;
-
 void BleLink::begin() {
-    instance_ = this;
+    guard_.begin(*this);
     commands_ = xQueueCreate(4, sizeof(RawCommand));
     NimBLEDevice::init(kName);
     NimBLEDevice::setMTU(kLargestMtu);
     NimBLEDevice::setDeviceCallbacks(this);
 
     // No code to type in, and only LE Secure Connections: the build has no legacy
-    // pairing. Bonding is off until a request is allowed, so that no key could be
-    // stored if a request got past allowPairing().
+    // pairing. Bonding is off until PairingGuard allows a request.
     NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
     NimBLEDevice::setSecurityAuth(false, false, true);
 
@@ -67,7 +52,8 @@ void BleLink::begin() {
 
     NimBLEServer *server = NimBLEDevice::createServer();
     server->setCallbacks(this, false);
-    server->advertiseOnDisconnect(true);
+    // update() does it, because the library doesn't in every case.
+    server->advertiseOnDisconnect(false);
 
     NimBLEService *service = server->createService(kService);
     status_ = service->createCharacteristic(kStatus,
@@ -90,65 +76,45 @@ void BleLink::begin() {
 }
 
 void BleLink::update() {
-    bool disconnect;
+    guard_.update();
 
-    {
-        std::lock_guard<std::mutex> guard(mutex_);
-        disconnect = pairing_.mustDisconnect(now());
-    }
-
-    const uint16_t connection = connection_;
-
-    // Until it is gone, this repeats. The library doesn't mind.
-    if (disconnect && connection != BLE_HS_CONN_HANDLE_NONE) {
-        NimBLEDevice::getServer()->disconnect(connection);
-    }
-}
-
-uint32_t BleLink::client() {
-    std::lock_guard<std::mutex> guard(mutex_);
-
-    return pairing_.client();
-}
-
-void BleLink::openPairing() {
-    std::lock_guard<std::mutex> guard(mutex_);
-    pairing_.openWindow(now());
-}
-
-bool BleLink::pairingOpen() {
-    std::lock_guard<std::mutex> guard(mutex_);
-
-    return pairing_.windowOpen(now());
-}
-
-bool BleLink::takePaired() {
-    std::lock_guard<std::mutex> guard(mutex_);
-
-    return pairing_.takePaired();
-}
-
-bool BleLink::deleteBonds() {
-    {
-        std::lock_guard<std::mutex> guard(mutex_);
-        pairing_.closeWindow();
-        pairing_.drop();
-    }
-
-    // The library can't delete a bond while it is advertising.
-    NimBLEServer *server = NimBLEDevice::getServer();
-    server->advertiseOnDisconnect(false);
-    NimBLEDevice::getAdvertising()->stop();
-    const bool deleted =
-        NimBLEDevice::deleteAllBonds() && NimBLEDevice::getNumBonds() == 0;
-    server->advertiseOnDisconnect(true);
-
-    // Otherwise it starts when the client is gone.
-    if (server->getConnectedCount() == 0) {
+    if (guard_.mustAdvertise()) {
         NimBLEDevice::startAdvertising();
     }
+}
 
-    return deleted;
+uint64_t BleLink::now() { return static_cast<uint64_t>(esp_timer_get_time()); }
+
+void BleLink::wait() {
+    feedLoopWDT();
+    delay(10);
+}
+
+bool BleLink::eraseFlash() {
+    nvs_handle_t handle;
+
+    if (nvs_open(kFlashSpace, NVS_READWRITE, &handle) != ESP_OK) {
+        return false;
+    }
+
+    const bool erased =
+        nvs_erase_all(handle) == ESP_OK && nvs_commit(handle) == ESP_OK;
+    nvs_close(handle);
+
+    return erased;
+}
+
+void BleLink::linkBegan() { forgetClient(); }
+
+void BleLink::linkEnded() { forgetClient(); }
+
+// What one client wanted must not happen with another one, or without any.
+void BleLink::forgetClient() {
+    mtu_ = BLE_ATT_MTU_DFLT;
+    statusWanted_ = false;
+    framesWanted_ = false;
+    answersWanted_ = false;
+    xQueueReset(commands_);
 }
 
 bool BleLink::takeCommand(RawCommand &command) {
@@ -160,17 +126,17 @@ size_t BleLink::packetSize() const {
 }
 
 bool BleLink::sendFrames(const uint8_t *data, size_t size) {
-    const uint16_t connection = connection_;
+    const uint16_t connection = guard_.link();
 
-    return connection != BLE_HS_CONN_HANDLE_NONE && wantsFrames() &&
+    return connection != PairingGuard::kNoLink && wantsFrames() &&
            os_msys_num_free() > kReservedBuffers &&
            frames_->notify(data, size, connection);
 }
 
 void BleLink::answer(const uint8_t *data, size_t size) {
-    const uint16_t connection = connection_;
+    const uint16_t connection = guard_.link();
 
-    if (connection != BLE_HS_CONN_HANDLE_NONE && answersWanted_ &&
+    if (connection != PairingGuard::kNoLink && answersWanted_ &&
         client() != 0) {
         command_->notify(data, size, connection);
     }
@@ -182,61 +148,25 @@ void BleLink::publishStatus(const uint8_t (&data)[kStatusSize]) {
         memcpy(statusData_, data, kStatusSize);
     }
 
-    const uint16_t connection = connection_;
+    const uint16_t connection = guard_.link();
 
     // Too long for a small MTU, but it can still be read.
-    if (connection != BLE_HS_CONN_HANDLE_NONE && statusWanted_ &&
+    if (connection != PairingGuard::kNoLink && statusWanted_ &&
         kStatusSize <= packetSize() && client() != 0) {
         status_->notify(data, kStatusSize, connection);
     }
 }
 
-bool BleLink::allowPairing() {
-    if (instance_ == nullptr) {
-        return false;
+void BleLink::onMTUChange(uint16_t mtu, NimBLEConnInfo &info) {
+    if (info.getConnHandle() == guard_.link()) {
+        mtu_ = mtu;
     }
-
-    std::lock_guard<std::mutex> guard(instance_->mutex_);
-    const bool allowed = instance_->pairing_.mayPair(now());
-    ble_hs_cfg.sm_bonding = allowed;
-
-    return allowed;
 }
 
-void BleLink::onConnect(NimBLEServer *, NimBLEConnInfo &info) {
-    mtu_ = BLE_ATT_MTU_DFLT;
-    connection_ = info.getConnHandle();
-    std::lock_guard<std::mutex> guard(mutex_);
-    pairing_.connected(now());
-}
-
-void BleLink::onDisconnect(NimBLEServer *, NimBLEConnInfo &, int) {
-    connection_ = BLE_HS_CONN_HANDLE_NONE;
-    statusWanted_ = false;
-    framesWanted_ = false;
-    answersWanted_ = false;
-    // What the last phone still wanted must not happen without it.
-    xQueueReset(commands_);
-    ble_hs_cfg.sm_bonding = false;
-    std::lock_guard<std::mutex> guard(mutex_);
-    pairing_.disconnected();
-}
-
-void BleLink::onMTUChange(uint16_t mtu, NimBLEConnInfo &) { mtu_ = mtu; }
-
-// Also called when it failed. Then the link isn't encrypted.
+// Also called when it failed
 void BleLink::onAuthenticationComplete(NimBLEConnInfo &info) {
-    ble_hs_cfg.sm_bonding = false;
-
-    {
-        std::lock_guard<std::mutex> guard(mutex_);
-        const bool wasTrusted = pairing_.client() != 0;
-        pairing_.secured(info.isEncrypted(), info.isBonded(),
-                         info.getSecKeySize());
-
-        if (wasTrusted || pairing_.client() == 0) {
-            return;
-        }
+    if (!guard_.encryptionChanged(info.getConnHandle())) {
+        return;
     }
 
     // More speed for the frames, only now so that it can't get in the way of
@@ -276,13 +206,10 @@ void BleLink::onRead(NimBLECharacteristic *characteristic, NimBLEConnInfo &) {
     uint8_t data[kStatusSize];
     size_t size = 0;
 
-    {
+    if (client() != 0) {
         std::lock_guard<std::mutex> guard(mutex_);
-
-        if (pairing_.client() != 0) {
-            memcpy(data, statusData_, kStatusSize);
-            size = kStatusSize;
-        }
+        memcpy(data, statusData_, kStatusSize);
+        size = kStatusSize;
     }
 
     status_->setValue(data, size);
@@ -308,7 +235,11 @@ void BleLink::onWrite(NimBLECharacteristic *characteristic,
 }
 
 void BleLink::onSubscribe(NimBLECharacteristic *characteristic,
-                          NimBLEConnInfo &, uint16_t value) {
+                          NimBLEConnInfo &info, uint16_t value) {
+    if (info.getConnHandle() != guard_.link()) {
+        return;
+    }
+
     const bool wanted = (value & 1) != 0;
 
     if (characteristic == status_) {

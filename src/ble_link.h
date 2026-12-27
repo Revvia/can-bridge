@@ -10,7 +10,7 @@
 #include <mutex>
 
 #include "command.h"
-#include "pairing.h"
+#include "pairing_guard.h"
 #include "status.h"
 
 // The Bluetooth service. Bluetooth has its own task. That one only puts commands
@@ -18,8 +18,9 @@
 // loop().
 //
 // Only a client that is encrypted with the key of a stored bond gets or changes
-// anything. The library checks the encryption, and this checks both again.
-class BleLink : NimBLEServerCallbacks,
+// anything. The library checks the encryption, and PairingGuard checks both again.
+class BleLink : PairingGuard::Owner,
+                NimBLEServerCallbacks,
                 NimBLECharacteristicCallbacks,
                 NimBLEDeviceCallbacks {
 public:
@@ -36,20 +37,23 @@ public:
 
     void begin();
 
-    // Disconnects clients that aren't trusted in time. Call this often.
+    // Disconnects clients that aren't trusted in time, and makes sure that the next
+    // one can connect. Call this often.
     void update();
 
     // The number of the trusted client, or 0. Another connection has another
     // number, even when it is the same phone.
-    uint32_t client();
+    uint32_t client() { return guard_.client(); }
+    // The library's number for the connection
+    uint16_t connection() const { return guard_.link(); }
 
     // Lets one new phone pair, for a short time.
-    void openPairing();
-    bool pairingOpen();
+    void openPairing() { guard_.openWindow(); }
+    bool pairingOpen() { return guard_.windowOpen(); }
     // True once after each new bond
-    bool takePaired();
-    // Returns true when no bond is left.
-    bool deleteBonds();
+    bool takePaired() { return guard_.takePaired(); }
+    // Returns true when no bond is left. Can take 2 seconds.
+    bool deleteBonds() { return guard_.deleteBonds(); }
 
     bool takeCommand(RawCommand &command);
 
@@ -62,13 +66,12 @@ public:
     void answer(const uint8_t *data, size_t size);
     void publishStatus(const uint8_t (&data)[kStatusSize]);
 
-    // For the library, in its task: asked for every request to pair.
-    static bool allowPairing();
-
 private:
-    void onConnect(NimBLEServer *server, NimBLEConnInfo &info) override;
-    void onDisconnect(NimBLEServer *server, NimBLEConnInfo &info,
-                      int reason) override;
+    uint64_t now() override;
+    void wait() override;
+    bool eraseFlash() override;
+    void linkBegan() override;
+    void linkEnded() override;
     void onMTUChange(uint16_t mtu, NimBLEConnInfo &info) override;
     void onAuthenticationComplete(NimBLEConnInfo &info) override;
     uint32_t onPassKeyDisplay() override;
@@ -82,13 +85,13 @@ private:
     void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &info,
                      uint16_t value) override;
 
-    static BleLink *instance_;
+    void forgetClient();
 
+    PairingGuard guard_;
     NimBLECharacteristic *status_ = nullptr;
     NimBLECharacteristic *frames_ = nullptr;
     NimBLECharacteristic *command_ = nullptr;
     QueueHandle_t commands_ = nullptr;
-    std::atomic<uint16_t> connection_{BLE_HS_CONN_HANDLE_NONE};
     std::atomic<uint16_t> mtu_{BLE_ATT_MTU_DFLT};
     std::atomic<bool> statusWanted_{false};
     std::atomic<bool> framesWanted_{false};
@@ -96,6 +99,5 @@ private:
 
     // Protects what is below. Don't call the library while holding it.
     std::mutex mutex_;
-    Pairing pairing_;
     uint8_t statusData_[kStatusSize] = {};
 };

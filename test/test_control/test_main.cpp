@@ -37,6 +37,8 @@ constexpr AllowedFrame kAllowed[] = {
 
 constexpr uint32_t kClient = 7;
 
+const Pairing::Peer kPeer = {1, {1, 2, 3, 4, 5, 6}};
+
 void expectPress(Button::Press expected, Button &button, bool down,
                  uint64_t nowUs) {
     TEST_ASSERT_EQUAL(static_cast<int>(expected),
@@ -409,9 +411,10 @@ void filter_draft_is_all_or_nothing() {
 
 void pairing_needs_the_window() {
     Pairing pairing;
-    TEST_ASSERT_FALSE(pairing.mayPair(0));
+    // Nobody is connected.
+    TEST_ASSERT_FALSE(pairing.mayPair(kPeer, 0));
     pairing.connected(0);
-    TEST_ASSERT_FALSE(pairing.mayPair(1));
+    TEST_ASSERT_FALSE(pairing.mayPair(kPeer, 1));
     // The refusal has time to arrive, then the client has to go.
     TEST_ASSERT_FALSE(pairing.mustDisconnect(Pairing::kRefusedUs));
     TEST_ASSERT_TRUE(pairing.mustDisconnect(1 + Pairing::kRefusedUs));
@@ -421,38 +424,172 @@ void pairing_needs_the_window() {
     TEST_ASSERT_TRUE(pairing.windowOpen(kSecond + Pairing::kWindowUs - 1));
     TEST_ASSERT_FALSE(pairing.windowOpen(kSecond + Pairing::kWindowUs));
     pairing.connected(kSecond);
-    TEST_ASSERT_TRUE(pairing.mayPair(kSecond + Pairing::kWindowUs - 1));
-    TEST_ASSERT_FALSE(pairing.mayPair(kSecond + Pairing::kWindowUs));
+    TEST_ASSERT_TRUE(pairing.mayPair(kPeer, kSecond + Pairing::kWindowUs - 1));
+    TEST_ASSERT_FALSE(pairing.mayPair(kPeer, kSecond + Pairing::kWindowUs));
+}
+
+void refused_clients_gain_no_time() {
+    Pairing pairing;
+    pairing.connected(0);
+    // It asks again and again.
+    const uint64_t last = Pairing::kPatienceUs - 1;
+    pairing.mayPair(kPeer, last);
+    TEST_ASSERT_TRUE(pairing.mustDisconnect(Pairing::kPatienceUs));
+    pairing.disconnected();
+    pairing.connected(0);
+
+    for (uint64_t nowUs = 0; nowUs < Pairing::kRefusedUs; nowUs += 100000) {
+        TEST_ASSERT_FALSE(pairing.mustDisconnect(nowUs));
+        pairing.mayPair(kPeer, nowUs);
+    }
+
+    TEST_ASSERT_TRUE(pairing.mustDisconnect(Pairing::kRefusedUs));
 }
 
 void one_new_bond_closes_the_window() {
     Pairing pairing;
     pairing.openWindow(0);
     pairing.connected(1);
-    TEST_ASSERT_TRUE(pairing.mayPair(2));
-    TEST_ASSERT_TRUE(pairing.mayPair(2));
+    TEST_ASSERT_TRUE(pairing.mayPair(kPeer, 2));
+    TEST_ASSERT_TRUE(pairing.mayPair(kPeer, 2));
+    TEST_ASSERT_TRUE(pairing.mayStore(kPeer, 16));
+    TEST_ASSERT_FALSE(pairing.windowOpen(3));
+    // Not before all of it is stored
+    TEST_ASSERT_FALSE(pairing.takePaired());
+    TEST_ASSERT_TRUE(pairing.mayStoreOtherHalf(16));
+    pairing.stored();
     TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
     pairing.secured(true, true, 16);
     TEST_ASSERT_NOT_EQUAL(0, pairing.client());
     TEST_ASSERT_TRUE(pairing.takePaired());
     TEST_ASSERT_FALSE(pairing.takePaired());
-    TEST_ASSERT_FALSE(pairing.windowOpen(3));
-    TEST_ASSERT_FALSE(pairing.mayPair(3));
+    TEST_ASSERT_FALSE(pairing.mayPair(kPeer, 3));
     TEST_ASSERT_FALSE(pairing.mustDisconnect(1000 * kSecond));
     pairing.disconnected();
+    TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
     pairing.connected(4);
-    TEST_ASSERT_FALSE(pairing.mayPair(5));
+    TEST_ASSERT_FALSE(pairing.mayPair(kPeer, 5));
+}
+
+void every_window_and_connection_stores_one_bond() {
+    // The other half first, or twice, or a second bond, whatever comes before it
+    for (int order = 0; order < 4; order++) {
+        Pairing pairing;
+        pairing.openWindow(0);
+        pairing.connected(1);
+
+        if (order == 0) {
+            // It didn't ask.
+            TEST_ASSERT_FALSE(pairing.mayStore(kPeer, 16));
+        } else if (order == 1) {
+            pairing.mayPair(kPeer, 2);
+            TEST_ASSERT_FALSE(pairing.mayStoreOtherHalf(16));
+        } else {
+            pairing.mayPair(kPeer, 2);
+            TEST_ASSERT_TRUE(pairing.mayStore(kPeer, 16));
+
+            if (order == 3) {
+                TEST_ASSERT_TRUE(pairing.mayStoreOtherHalf(16));
+                pairing.stored();
+                TEST_ASSERT_FALSE(pairing.mayStoreOtherHalf(16));
+            } else {
+                TEST_ASSERT_FALSE(pairing.mayStore(kPeer, 16));
+            }
+        }
+
+        // That was the end for this connection.
+        TEST_ASSERT_TRUE(pairing.mustDisconnect(3));
+        TEST_ASSERT_FALSE(pairing.mayPair(kPeer, 3));
+        TEST_ASSERT_FALSE(pairing.mayStore(kPeer, 16));
+        pairing.secured(true, true, 16);
+        TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
+    }
+
+    // While the bond is only half stored, another one can't begin either.
+    Pairing pairing;
+    pairing.openWindow(0);
+    pairing.connected(1);
+    pairing.mayPair(kPeer, 2);
+    pairing.mayStore(kPeer, 16);
+    pairing.openWindow(3);
+    TEST_ASSERT_FALSE(pairing.mayPair(kPeer, 4));
+    TEST_ASSERT_FALSE(pairing.mayStoreOtherHalf(16));
+}
+
+void nothing_is_stored_without_a_connection_that_asked() {
+    Pairing pairing;
+    TEST_ASSERT_FALSE(pairing.mayStore(kPeer, 16));
+    pairing.openWindow(0);
+    pairing.connected(1);
+    pairing.mayPair(kPeer, 2);
+    pairing.disconnected();
+    TEST_ASSERT_FALSE(pairing.mayStore(kPeer, 16));
+    TEST_ASSERT_TRUE(pairing.windowOpen(3));
+    // The next connection has to ask by itself.
+    pairing.connected(3);
+    TEST_ASSERT_FALSE(pairing.mayStore(kPeer, 16));
+    pairing.disconnected();
+    pairing.connected(4);
+    pairing.mayPair(kPeer, 5);
+    pairing.mayStore(kPeer, 16);
+    pairing.disconnected();
+    TEST_ASSERT_FALSE(pairing.mayStoreOtherHalf(16));
+}
+
+// Someone may need longer to answer the question on the phone.
+void a_pairing_that_began_in_time_may_finish() {
+    Pairing pairing;
+    pairing.openWindow(0);
+    pairing.connected(1);
+    const uint64_t last = Pairing::kWindowUs - 1;
+    TEST_ASSERT_TRUE(pairing.mayPair(kPeer, last));
+    const uint64_t end = last + Pairing::kPairingPatienceUs;
+    TEST_ASSERT_FALSE(pairing.mustDisconnect(end - 1));
+    TEST_ASSERT_TRUE(pairing.mayStore(kPeer, 16));
+}
+
+void bad_peers_and_short_keys_are_not_stored() {
+    TEST_ASSERT_TRUE((Pairing::Peer{1, {0, 0, 0, 0, 0, 1}}.valid()));
+    TEST_ASSERT_TRUE((Pairing::Peer{0, {1, 0, 0, 0, 0, 0}}.valid()));
+    const Pairing::Peer bad[] = {{0, {}}, {1, {}}, {2, {1}}, {0xff, {1}}};
+
+    for (const Pairing::Peer &peer : bad) {
+        Pairing pairing;
+        pairing.openWindow(0);
+        pairing.connected(1);
+        TEST_ASSERT_FALSE(pairing.mayPair(peer, 2));
+        TEST_ASSERT_TRUE(pairing.mayPair(kPeer, 2));
+        TEST_ASSERT_FALSE(pairing.mayStore(peer, 16));
+        TEST_ASSERT_TRUE(pairing.mustDisconnect(3));
+        TEST_ASSERT_TRUE(pairing.windowOpen(3));
+    }
+
+    for (const uint8_t size : {0, 7, 15, 17}) {
+        Pairing pairing;
+        pairing.openWindow(0);
+        pairing.connected(1);
+        pairing.mayPair(kPeer, 2);
+        TEST_ASSERT_FALSE(pairing.mayStore(kPeer, size));
+        TEST_ASSERT_TRUE(pairing.windowOpen(3));
+        pairing.disconnected();
+        pairing.connected(3);
+        pairing.mayPair(kPeer, 4);
+        TEST_ASSERT_TRUE(pairing.mayStore(kPeer, 16));
+        TEST_ASSERT_FALSE(pairing.mayStoreOtherHalf(size));
+        TEST_ASSERT_TRUE(pairing.mustDisconnect(5));
+    }
 }
 
 void failed_pairing_leaves_the_window_open() {
     Pairing pairing;
     pairing.openWindow(0);
     pairing.connected(1);
-    pairing.mayPair(2);
+    pairing.mayPair(kPeer, 2);
     pairing.secured(false, false, 0);
     TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
     TEST_ASSERT_FALSE(pairing.takePaired());
-    TEST_ASSERT_TRUE(pairing.mayPair(3));
+    TEST_ASSERT_FALSE(pairing.mustDisconnect(3));
+    TEST_ASSERT_TRUE(pairing.mayPair(kPeer, 3));
 }
 
 void known_phone_needs_no_window_and_does_not_use_it_up() {
@@ -463,27 +600,50 @@ void known_phone_needs_no_window_and_does_not_use_it_up() {
     TEST_ASSERT_NOT_EQUAL(0, first);
     TEST_ASSERT_FALSE(pairing.takePaired());
     pairing.disconnected();
-    TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
     pairing.openWindow(1);
     pairing.connected(2);
     pairing.secured(true, true, 16);
+    // Another connection has another number.
     TEST_ASSERT_NOT_EQUAL(0, pairing.client());
     TEST_ASSERT_NOT_EQUAL(first, pairing.client());
+    TEST_ASSERT_FALSE(pairing.takePaired());
     TEST_ASSERT_TRUE(pairing.windowOpen(3));
 }
 
+void trusted_clients_stay_and_keep_their_bond() {
+    Pairing pairing;
+    pairing.openWindow(0);
+    pairing.connected(1);
+    pairing.secured(true, true, 16);
+    const uint32_t client = pairing.client();
+    TEST_ASSERT_FALSE(pairing.mayPair(kPeer, 2));
+    TEST_ASSERT_EQUAL_UINT32(client, pairing.client());
+    // The library reports the same again, or something that makes no sense.
+    pairing.secured(true, true, 16);
+    pairing.secured(false, false, 0);
+    pairing.secured(true, false, 7);
+    TEST_ASSERT_EQUAL_UINT32(client, pairing.client());
+    TEST_ASSERT_FALSE(pairing.mustDisconnect(1000 * kSecond));
+}
+
 void weak_links_are_not_trusted() {
-    for (int weakness = 0; weakness < 2; weakness++) {
+    for (int weakness = 0; weakness < 3; weakness++) {
         Pairing pairing;
         pairing.openWindow(0);
         pairing.connected(1);
-        pairing.mayPair(1);
+        pairing.mayPair(kPeer, 1);
+
+        // Only half a bond is stored.
+        if (weakness == 2) {
+            pairing.mayStore(kPeer, 16);
+        }
+
         pairing.secured(true, weakness != 0, weakness != 1 ? 16 : 15);
         TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
         TEST_ASSERT_TRUE(pairing.mustDisconnect(2));
         TEST_ASSERT_FALSE(pairing.takePaired());
         // It can't become trusted anymore.
-        TEST_ASSERT_FALSE(pairing.mayPair(2));
+        TEST_ASSERT_FALSE(pairing.mayPair(kPeer, 2));
         pairing.secured(true, true, 16);
         TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
     }
@@ -502,8 +662,8 @@ void untrusted_clients_have_to_go() {
     pairing.openWindow(0);
     pairing.connected(0);
     TEST_ASSERT_FALSE(pairing.mustDisconnect(Pairing::kPairingPatienceUs - 1));
-    TEST_ASSERT_TRUE(pairing.mayPair(kSecond));
-    TEST_ASSERT_TRUE(pairing.mayPair(2 * kSecond));
+    TEST_ASSERT_TRUE(pairing.mayPair(kPeer, kSecond));
+    TEST_ASSERT_TRUE(pairing.mayPair(kPeer, 2 * kSecond));
     const uint64_t end = kSecond + Pairing::kPairingPatienceUs;
     TEST_ASSERT_FALSE(pairing.mustDisconnect(end - 1));
     TEST_ASSERT_TRUE(pairing.mustDisconnect(end));
@@ -523,6 +683,40 @@ void opening_the_window_or_dropping_ends_the_trust() {
     pairing.drop();
     TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
     TEST_ASSERT_TRUE(pairing.mustDisconnect(3));
+}
+
+void nobody_becomes_trusted_while_forgetting() {
+    Pairing pairing;
+    pairing.openWindow(0);
+    pairing.beginForgetting();
+    TEST_ASSERT_FALSE(pairing.windowOpen(1));
+    pairing.endForgetting();
+    TEST_ASSERT_FALSE(pairing.windowOpen(1));
+    pairing.openWindow(0);
+    pairing.connected(1);
+    pairing.mayPair(kPeer, 2);
+    pairing.mayStore(kPeer, 16);
+    pairing.mayStoreOtherHalf(16);
+    pairing.beginForgetting();
+    TEST_ASSERT_FALSE(pairing.windowOpen(3));
+    TEST_ASSERT_TRUE(pairing.mustDisconnect(3));
+    // The library was just finishing it.
+    pairing.stored();
+    pairing.secured(true, true, 16);
+    TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
+    pairing.disconnected();
+    pairing.connected(4);
+    TEST_ASSERT_TRUE(pairing.mustDisconnect(4));
+    pairing.endForgetting();
+    // Its bond is gone, so the LED must not say that it has paired.
+    TEST_ASSERT_FALSE(pairing.takePaired());
+    // The one that came meanwhile stays out, the next one doesn't.
+    pairing.secured(true, true, 16);
+    TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
+    pairing.disconnected();
+    pairing.connected(5);
+    pairing.secured(true, true, 16);
+    TEST_ASSERT_NOT_EQUAL(0, pairing.client());
 }
 
 void losses_are_reported_once() {
@@ -739,12 +933,19 @@ int main() {
     RUN_TEST(filter_refuses_bad_ranges_and_too_many);
     RUN_TEST(filter_draft_is_all_or_nothing);
     RUN_TEST(pairing_needs_the_window);
+    RUN_TEST(refused_clients_gain_no_time);
     RUN_TEST(one_new_bond_closes_the_window);
+    RUN_TEST(every_window_and_connection_stores_one_bond);
+    RUN_TEST(nothing_is_stored_without_a_connection_that_asked);
+    RUN_TEST(a_pairing_that_began_in_time_may_finish);
+    RUN_TEST(bad_peers_and_short_keys_are_not_stored);
     RUN_TEST(failed_pairing_leaves_the_window_open);
     RUN_TEST(known_phone_needs_no_window_and_does_not_use_it_up);
+    RUN_TEST(trusted_clients_stay_and_keep_their_bond);
     RUN_TEST(weak_links_are_not_trusted);
     RUN_TEST(untrusted_clients_have_to_go);
     RUN_TEST(opening_the_window_or_dropping_ends_the_trust);
+    RUN_TEST(nobody_becomes_trusted_while_forgetting);
     RUN_TEST(losses_are_reported_once);
     RUN_TEST(detector_finds_the_rate);
     RUN_TEST(detector_gives_up_and_goes_back);

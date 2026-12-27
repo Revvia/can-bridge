@@ -200,6 +200,22 @@ bool hasRoomForLine() {
     return Serial.availableForWrite() >= static_cast<int>(kCandumpLineSize);
 }
 
+// Not yet seen on a device: the library must only use the numbers 0 and 1.
+void printConnection() {
+    static uint16_t shown = PairingGuard::kNoLink;
+    const uint16_t connection = ble.connection();
+
+    if (connection == shown || !Serial || !hasRoomForLine()) {
+        return;
+    }
+
+    shown = connection;
+
+    if (connection != PairingGuard::kNoLink) {
+        Serial.printf("# Bluetooth connection %u\n", connection);
+    }
+}
+
 // Writes to USB only when a computer reads it and only what fits, so that this
 // never waits.
 void printFrames(const CanStats &stats) {
@@ -332,10 +348,11 @@ void handleButton(uint64_t nowUs) {
         case Press::VeryLong:
             closeGate();
 
+            // That can take a while, so nowUs is too old for the LED.
             if (ble.deleteBonds()) {
-                led.bondsDeleted(nowUs);
+                led.bondsDeleted(now());
             } else {
-                led.busError(nowUs);
+                led.busError(now());
             }
     }
 }
@@ -389,6 +406,7 @@ void loop() {
     }
 
     sendFrames();
+    printConnection();
     printFrames(stats);
     updateLed(stats, nowUs);
 
