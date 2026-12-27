@@ -85,7 +85,9 @@ CommandResult execute(const Command &command, uint32_t client) {
             can.clear();
             std::lock_guard<std::mutex> guard(can.mutex());
             stream.reset();
+            // It was asked for, so nothing of it is lost.
             usbCursor.skipToEnd();
+            usbCursor.resetLost();
 
             return CommandResult::Ok;
         }
