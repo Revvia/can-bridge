@@ -7,6 +7,7 @@ namespace {
 constexpr uint8_t kExtended = 0x80;
 constexpr uint8_t kRemote = 0x40;
 constexpr uint8_t kSent = 0x20;
+constexpr uint8_t kFiltered = 0x10;
 
 size_t recordSize(const CanFrame &frame) {
     return 2 + 1 + (frame.extended ? 4 : 2) + frame.dataLength();
@@ -15,7 +16,8 @@ size_t recordSize(const CanFrame &frame) {
 void writeRecord(ByteWriter &writer, const CanFrame &frame, uint16_t deltaUs) {
     writer.u16(deltaUs);
     writer.u8((frame.extended ? kExtended : 0) | (frame.remote ? kRemote : 0) |
-              (frame.sent ? kSent : 0) | (frame.dlc & 0x0f));
+              (frame.sent ? kSent : 0) | (frame.filtered ? kFiltered : 0) |
+              (frame.dlc & 0x0f));
 
     if (frame.extended) {
         writer.u32(frame.id);
@@ -54,7 +56,7 @@ void FrameStream::reset() {
 }
 
 size_t FrameStream::build(uint8_t *out, size_t capacity, uint32_t lostEarlier,
-                          uint64_t nowUs) {
+                          uint32_t leftOut, uint64_t nowUs) {
     built_ = 0;
 
     if (!active_ || capacity < kMinPacketSize) {
@@ -99,6 +101,7 @@ size_t FrameStream::build(uint8_t *out, size_t capacity, uint32_t lostEarlier,
     writer.u8(static_cast<uint8_t>(count));
     writer.u32(static_cast<uint32_t>(first));
     writer.u32(cursor_.lost() + lostEarlier);
+    writer.u32(leftOut);
     writer.u64(startUs);
     previousUs = startUs;
 

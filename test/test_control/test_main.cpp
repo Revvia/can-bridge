@@ -6,6 +6,10 @@
 #include "bitrate_detector.h"
 #include "button.h"
 #include "command.h"
+#include "id_filter.h"
+#include "loss_report.h"
+#include "pairing.h"
+#include "rate_proof.h"
 #include "status.h"
 #include "transmit_gate.h"
 
@@ -28,8 +32,32 @@ void expectArm(CommandResult expected, CommandResult actual) {
 
 // Only for these tests. The firmware's list is empty.
 constexpr AllowedFrame kAllowed[] = {
-    {0x123, false, 2, {0xff, 0x0f}, {0x10, 0x05}},
+    {0x123, false, 2, {0x10, 0x05}, {0x00, 0xf0}},
 };
+
+constexpr uint32_t kClient = 7;
+
+void expectPress(Button::Press expected, Button &button, bool down,
+                 uint64_t nowUs) {
+    TEST_ASSERT_EQUAL(static_cast<int>(expected),
+                      static_cast<int>(button.update(down, nowUs)));
+}
+
+CanFrame frameWithId(uint32_t id, bool extended) {
+    CanFrame frame;
+    frame.id = id;
+    frame.extended = extended;
+
+    return frame;
+}
+
+TransmitGate gateWithClient(const AllowedFrame *allowed = kAllowed,
+                            size_t count = 1) {
+    TransmitGate gate(allowed, count);
+    gate.setClient(kClient);
+
+    return gate;
+}
 
 CanFrame allowedFrame() {
     CanFrame frame;
@@ -49,8 +77,13 @@ void tearDown() {}
 void valid_commands() {
     expectCommand(CommandResult::Ok, {1});
     TEST_ASSERT_TRUE(command.kind == CommandKind::Version);
-    expectCommand(CommandResult::Ok, {2, 0xe8, 0x03});
-    TEST_ASSERT_EQUAL_UINT16(1000, command.bitrateKbit);
+
+    for (int rate : {125, 250, 500, 1000}) {
+        expectCommand(CommandResult::Ok, {2, static_cast<uint8_t>(rate & 0xff),
+                                          static_cast<uint8_t>(rate >> 8)});
+        TEST_ASSERT_EQUAL_UINT16(rate, command.bitrateKbit);
+    }
+
     expectCommand(CommandResult::Ok, {2, 0, 0});
     TEST_ASSERT_EQUAL_UINT16(0, command.bitrateKbit);
     expectCommand(CommandResult::Ok, {3, 1});
@@ -65,13 +98,28 @@ void valid_commands() {
     TEST_ASSERT_EQUAL_UINT8(60, command.seconds);
     expectCommand(CommandResult::Ok, {6, 0, 0});
     TEST_ASSERT_FALSE(command.transmit);
+    expectCommand(CommandResult::Ok, {7});
+    TEST_ASSERT_TRUE(command.kind == CommandKind::RecordAll);
+    expectCommand(CommandResult::Ok, {8});
+    TEST_ASSERT_TRUE(command.kind == CommandKind::FilterBegin);
+    expectCommand(CommandResult::Ok,
+                  {9, 1, 0x04, 0x03, 0x02, 0x01, 0xff, 0xff, 0xff, 0x1f});
+    TEST_ASSERT_TRUE(command.range.extended);
+    TEST_ASSERT_EQUAL_HEX32(0x01020304, command.range.first);
+    TEST_ASSERT_EQUAL_HEX32(0x1fffffff, command.range.last);
+    expectCommand(CommandResult::Ok, {9, 0, 0, 0, 0, 0, 0xff, 7, 0, 0});
+    TEST_ASSERT_FALSE(command.range.extended);
+    TEST_ASSERT_EQUAL_HEX32(0x7ff, command.range.last);
+    expectCommand(CommandResult::Ok, {10, 16});
+    TEST_ASSERT_EQUAL_UINT8(16, command.count);
 }
 
 void commands_need_their_exact_length() {
     expectCommand(CommandResult::BadLength, {});
 
     const std::vector<std::vector<uint8_t>> valid = {
-        {1}, {2, 250, 0}, {3, 0}, {4}, {5}, {6, 0, 0}};
+        {1}, {2, 250, 0}, {3, 0}, {4}, {5}, {6, 0, 0}, {7}, {8},
+        {9, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {10, 1}};
 
     for (const auto &bytes : valid) {
         expectCommand(CommandResult::Ok, bytes);
@@ -89,7 +137,7 @@ void commands_need_their_exact_length() {
 void bad_commands_change_nothing() {
     command.seconds = 42;
     expectCommand(CommandResult::UnknownCommand, {0});
-    expectCommand(CommandResult::UnknownCommand, {7});
+    expectCommand(CommandResult::UnknownCommand, {11});
     expectCommand(CommandResult::UnknownCommand, {0x81});
     expectCommand(CommandResult::UnknownCommand, {0xff, 1, 2});
     expectCommand(CommandResult::BadValue, {2, 0xfb, 0x00});
@@ -99,36 +147,41 @@ void bad_commands_change_nothing() {
     expectCommand(CommandResult::BadValue, {6, 1, 61});
     expectCommand(CommandResult::BadValue, {6, 0, 1});
     expectCommand(CommandResult::BadValue, {6, 2, 1});
+    // Too large, the wrong way around, and an unknown type of ID
+    expectCommand(CommandResult::BadValue, {9, 0, 0, 0, 0, 0, 0, 8, 0, 0});
+    expectCommand(CommandResult::BadValue, {9, 1, 0, 0, 0, 0, 0, 0, 0, 0x20});
+    expectCommand(CommandResult::BadValue, {9, 0, 2, 0, 0, 0, 1, 0, 0, 0});
+    expectCommand(CommandResult::BadValue, {9, 2, 0, 0, 0, 0, 0, 0, 0, 0});
     TEST_ASSERT_EQUAL_UINT8(42, command.seconds);
 }
 
 void empty_allowlist_never_opens_the_gate() {
-    TransmitGate gate(nullptr, 0);
+    TransmitGate gate = gateWithClient(nullptr, 0);
     gate.buttonPressed(1);
-    expectArm(CommandResult::NothingAllowed, gate.arm(1, 2));
+    expectArm(CommandResult::NothingAllowed, gate.arm(kClient, 1, true, 2));
     TEST_ASSERT_FALSE(gate.armed(2));
     TEST_ASSERT_FALSE(gate.permits(allowedFrame(), 2));
     TEST_ASSERT_FALSE(gate.permits(CanFrame(), 2));
 }
 
 void gate_needs_a_recent_press_for_every_opening() {
-    TransmitGate gate(kAllowed, 1);
+    TransmitGate gate = gateWithClient();
     TEST_ASSERT_FALSE(gate.armed(0));
-    expectArm(CommandResult::NeedsButton, gate.arm(1, 0));
+    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 1, true, 0));
     gate.buttonPressed(kSecond);
     const uint64_t end = kSecond + TransmitGate::kButtonValidUs;
-    expectArm(CommandResult::NeedsButton, gate.arm(1, end));
+    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 1, true, end));
     gate.buttonPressed(kSecond);
-    expectArm(CommandResult::BadValue, gate.arm(0, end - 1));
-    expectArm(CommandResult::BadValue, gate.arm(61, end - 1));
-    expectArm(CommandResult::Ok, gate.arm(1, end - 1));
-    expectArm(CommandResult::NeedsButton, gate.arm(1, end - 1));
+    expectArm(CommandResult::BadValue, gate.arm(kClient, 0, true, end - 1));
+    expectArm(CommandResult::BadValue, gate.arm(kClient, 61, true, end - 1));
+    expectArm(CommandResult::Ok, gate.arm(kClient, 1, true, end - 1));
+    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 1, true, end - 1));
 }
 
 void gate_closes_by_itself() {
-    TransmitGate gate(kAllowed, 1);
+    TransmitGate gate = gateWithClient();
     gate.buttonPressed(0);
-    expectArm(CommandResult::Ok, gate.arm(2, 5));
+    expectArm(CommandResult::Ok, gate.arm(kClient, 2, true, 5));
     TEST_ASSERT_TRUE(gate.permits(allowedFrame(), 5 + 2 * kSecond - 1));
     TEST_ASSERT_FALSE(gate.permits(allowedFrame(), 5 + 2 * kSecond));
     TEST_ASSERT_FALSE(gate.armed(5 + 2 * kSecond));
@@ -137,22 +190,22 @@ void gate_closes_by_itself() {
 }
 
 void press_or_disarm_closes_the_gate() {
-    TransmitGate gate(kAllowed, 1);
+    TransmitGate gate = gateWithClient();
     gate.buttonPressed(0);
-    expectArm(CommandResult::Ok, gate.arm(60, 1));
+    expectArm(CommandResult::Ok, gate.arm(kClient, 60, true, 1));
     gate.buttonPressed(2);
     TEST_ASSERT_FALSE(gate.armed(2));
     // That press closed it and must not count for opening it again.
-    expectArm(CommandResult::NeedsButton, gate.arm(60, 3));
+    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 60, true, 3));
     gate.buttonPressed(4);
     gate.disarm();
-    expectArm(CommandResult::NeedsButton, gate.arm(60, 5));
+    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 60, true, 5));
 }
 
 void only_allowed_frames_pass() {
-    TransmitGate gate(kAllowed, 1);
+    TransmitGate gate = gateWithClient();
     gate.buttonPressed(0);
-    gate.arm(60, 1);
+    gate.arm(kClient, 60, true, 1);
     TEST_ASSERT_TRUE(gate.permits(allowedFrame(), 2));
 
     CanFrame frame = allowedFrame();
@@ -173,6 +226,316 @@ void only_allowed_frames_pass() {
     frame = allowedFrame();
     frame.dlc = 3;
     TEST_ASSERT_FALSE(gate.permits(frame, 2));
+}
+
+void only_the_client_of_the_press_can_open_the_gate() {
+    TransmitGate gate(kAllowed, 1);
+    // Nobody trusted is connected, so this press counts for nobody.
+    gate.buttonPressed(0);
+    expectArm(CommandResult::NeedsButton, gate.arm(0, 1, true, 1));
+    gate.setClient(kClient);
+    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 1, true, 1));
+    gate.buttonPressed(2);
+    expectArm(CommandResult::NeedsButton, gate.arm(kClient + 1, 1, true, 3));
+    gate.setClient(kClient + 1);
+    expectArm(CommandResult::NeedsButton, gate.arm(kClient + 1, 1, true, 3));
+    gate.buttonPressed(4);
+    gate.setClient(kClient + 1);
+    expectArm(CommandResult::Ok, gate.arm(kClient + 1, 1, true, 5));
+    gate.setClient(0);
+    TEST_ASSERT_FALSE(gate.armed(6));
+}
+
+void gate_needs_a_proven_bit_rate() {
+    TransmitGate gate = gateWithClient();
+    gate.buttonPressed(0);
+    expectArm(CommandResult::RateNotProven, gate.arm(kClient, 1, false, 1));
+    TEST_ASSERT_FALSE(gate.armed(1));
+    expectArm(CommandResult::Ok, gate.arm(kClient, 1, true, 2));
+}
+
+void a_forgotten_mark_permits_only_exact_data() {
+    // The compiler warns about the missing fields. That is what is tested here.
+    AllowedFrame allowed = {};
+    allowed.id = 0x3ff;
+    allowed.length = 8;
+    TransmitGate gate = gateWithClient(&allowed, 1);
+    gate.buttonPressed(0);
+    gate.arm(kClient, 60, true, 1);
+    CanFrame frame = frameWithId(0x3ff, false);
+    frame.dlc = 8;
+    TEST_ASSERT_TRUE(gate.permits(frame, 2));
+
+    for (int bit = 0; bit < 64; bit++) {
+        CanFrame changed = frame;
+        changed.data[bit / 8] ^= 1 << (bit % 8);
+        TEST_ASSERT_FALSE(gate.permits(changed, 2));
+    }
+}
+
+void allowlist_mistakes_permit_nothing_extra() {
+    // A value in the open bits doesn't matter.
+    constexpr AllowedFrame value = {0x123, false, 2, {0x10, 0xa5}, {0, 0xf0}};
+    TransmitGate gate = gateWithClient(&value, 1);
+    gate.buttonPressed(0);
+    gate.arm(kClient, 60, true, 1);
+    CanFrame frame = allowedFrame();
+    TEST_ASSERT_TRUE(gate.permits(frame, 2));
+    frame.data[1] = 0x55;
+    TEST_ASSERT_TRUE(gate.permits(frame, 2));
+
+    // Longer than a frame can be
+    constexpr AllowedFrame tooLong = {0x123, false, 9, {}, {}};
+    TransmitGate other = gateWithClient(&tooLong, 1);
+    other.buttonPressed(0);
+    other.arm(kClient, 60, true, 1);
+    CanFrame longFrame = frameWithId(0x123, false);
+    longFrame.dlc = 9;
+    TEST_ASSERT_FALSE(other.permits(longFrame, 2));
+}
+
+void rate_proof_needs_clean_and_recent_frames() {
+    RateProof proof;
+    constexpr uint32_t needed = RateProof::kFramesNeeded;
+    TEST_ASSERT_FALSE(proof.valid(0));
+    proof.update(needed - 1, 0, kSecond);
+    TEST_ASSERT_FALSE(proof.valid(kSecond));
+    proof.update(needed, 0, kSecond);
+    TEST_ASSERT_TRUE(proof.valid(kSecond));
+    // Nothing new
+    proof.update(needed, 0, 2 * kSecond);
+    TEST_ASSERT_TRUE(proof.valid(kSecond + RateProof::kMaxAgeUs - 1));
+    TEST_ASSERT_FALSE(proof.valid(kSecond + RateProof::kMaxAgeUs));
+    // After an error, all of them are needed again.
+    proof.update(needed + 1, 1, 3 * kSecond);
+    TEST_ASSERT_FALSE(proof.valid(3 * kSecond));
+    proof.update(2 * needed, 1, 3 * kSecond);
+    TEST_ASSERT_FALSE(proof.valid(3 * kSecond));
+    proof.update(2 * needed + 1, 1, 3 * kSecond);
+    TEST_ASSERT_TRUE(proof.valid(3 * kSecond));
+    proof.reset();
+    TEST_ASSERT_FALSE(proof.valid(3 * kSecond));
+}
+
+void empty_filter_records_everything() {
+    IdFilter filter;
+    TEST_ASSERT_FALSE(filter.active());
+    TEST_ASSERT_TRUE(filter.records(frameWithId(0, false)));
+    TEST_ASSERT_TRUE(filter.records(frameWithId(kLargestExtendedId, true)));
+}
+
+void filter_compares_both_limits_and_the_type() {
+    IdFilter filter;
+    TEST_ASSERT_TRUE(filter.add({0x3fe, 0x3ff, false}));
+    TEST_ASSERT_TRUE(filter.active());
+    TEST_ASSERT_FALSE(filter.records(frameWithId(0x3fd, false)));
+    TEST_ASSERT_TRUE(filter.records(frameWithId(0x3fe, false)));
+    TEST_ASSERT_TRUE(filter.records(frameWithId(0x3ff, false)));
+    TEST_ASSERT_FALSE(filter.records(frameWithId(0x400, false)));
+    // The same number as an extended ID is another ID.
+    TEST_ASSERT_FALSE(filter.records(frameWithId(0x3ff, true)));
+    TEST_ASSERT_TRUE(filter.add({0x3ff, 0x3ff, true}));
+    TEST_ASSERT_TRUE(filter.records(frameWithId(0x3ff, true)));
+    TEST_ASSERT_FALSE(filter.records(frameWithId(0x3fe, true)));
+
+    CanFrame remote = frameWithId(0x3ff, false);
+    remote.remote = true;
+    TEST_ASSERT_TRUE(filter.records(remote));
+}
+
+void filter_refuses_bad_ranges_and_too_many() {
+    IdFilter filter;
+    TEST_ASSERT_FALSE(filter.add({2, 1, false}));
+    TEST_ASSERT_FALSE(filter.add({0, 0x800, false}));
+    TEST_ASSERT_FALSE(filter.add({0, 0x20000000, true}));
+    TEST_ASSERT_FALSE(filter.active());
+    TEST_ASSERT_TRUE(filter.add({0x7ff, 0x7ff, false}));
+    TEST_ASSERT_TRUE(filter.add({0x1fffffff, 0x1fffffff, true}));
+
+    for (size_t i = 2; i < IdFilter::kCapacity; i++) {
+        TEST_ASSERT_TRUE(filter.add({static_cast<uint32_t>(i),
+                                     static_cast<uint32_t>(i), false}));
+    }
+
+    TEST_ASSERT_FALSE(filter.add({0x100, 0x100, false}));
+    TEST_ASSERT_EQUAL(IdFilter::kCapacity, filter.size());
+    TEST_ASSERT_FALSE(filter.records(frameWithId(0x100, false)));
+    // The first and the last one still work.
+    TEST_ASSERT_TRUE(filter.records(frameWithId(0x7ff, false)));
+    TEST_ASSERT_TRUE(filter.records(frameWithId(IdFilter::kCapacity - 1, false)));
+}
+
+void filter_draft_is_all_or_nothing() {
+    IdFilter used;
+    used.add({1, 1, false});
+    FilterDraft draft;
+    // Not begun
+    TEST_ASSERT_FALSE(draft.add({2, 2, false}));
+    TEST_ASSERT_FALSE(draft.finish(0, used));
+    TEST_ASSERT_FALSE(draft.finish(1, used));
+    // Empty, one lost on the way, and a wrong range
+    draft.begin();
+    TEST_ASSERT_FALSE(draft.finish(0, used));
+    draft.begin();
+    TEST_ASSERT_TRUE(draft.add({2, 2, false}));
+    TEST_ASSERT_FALSE(draft.finish(2, used));
+    TEST_ASSERT_FALSE(draft.finish(1, used));
+    // One more than the client knows of
+    draft.begin();
+    draft.add({2, 2, false});
+    draft.add({3, 3, false});
+    TEST_ASSERT_FALSE(draft.finish(1, used));
+    draft.begin();
+    TEST_ASSERT_TRUE(draft.add({2, 2, false}));
+    TEST_ASSERT_FALSE(draft.add({3, 2, false}));
+    TEST_ASSERT_FALSE(draft.finish(1, used));
+    draft.begin();
+    TEST_ASSERT_TRUE(draft.add({2, 2, false}));
+    draft.cancel();
+    TEST_ASSERT_FALSE(draft.finish(1, used));
+    TEST_ASSERT_TRUE(used.records(frameWithId(1, false)));
+    TEST_ASSERT_FALSE(used.records(frameWithId(2, false)));
+
+    // Beginning again forgets the first range.
+    draft.begin();
+    draft.add({2, 2, false});
+    draft.begin();
+    draft.add({3, 3, false});
+    TEST_ASSERT_TRUE(draft.finish(1, used));
+    TEST_ASSERT_FALSE(used.records(frameWithId(1, false)));
+    TEST_ASSERT_FALSE(used.records(frameWithId(2, false)));
+    TEST_ASSERT_TRUE(used.records(frameWithId(3, false)));
+}
+
+void pairing_needs_the_window() {
+    Pairing pairing;
+    TEST_ASSERT_FALSE(pairing.mayPair(0));
+    pairing.connected(0);
+    TEST_ASSERT_FALSE(pairing.mayPair(1));
+    // The refusal has time to arrive, then the client has to go.
+    TEST_ASSERT_FALSE(pairing.mustDisconnect(Pairing::kRefusedUs));
+    TEST_ASSERT_TRUE(pairing.mustDisconnect(1 + Pairing::kRefusedUs));
+    pairing.disconnected();
+
+    pairing.openWindow(kSecond);
+    TEST_ASSERT_TRUE(pairing.windowOpen(kSecond + Pairing::kWindowUs - 1));
+    TEST_ASSERT_FALSE(pairing.windowOpen(kSecond + Pairing::kWindowUs));
+    pairing.connected(kSecond);
+    TEST_ASSERT_TRUE(pairing.mayPair(kSecond + Pairing::kWindowUs - 1));
+    TEST_ASSERT_FALSE(pairing.mayPair(kSecond + Pairing::kWindowUs));
+}
+
+void one_new_bond_closes_the_window() {
+    Pairing pairing;
+    pairing.openWindow(0);
+    pairing.connected(1);
+    TEST_ASSERT_TRUE(pairing.mayPair(2));
+    TEST_ASSERT_TRUE(pairing.mayPair(2));
+    TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
+    pairing.secured(true, true, 16);
+    TEST_ASSERT_NOT_EQUAL(0, pairing.client());
+    TEST_ASSERT_TRUE(pairing.takePaired());
+    TEST_ASSERT_FALSE(pairing.takePaired());
+    TEST_ASSERT_FALSE(pairing.windowOpen(3));
+    TEST_ASSERT_FALSE(pairing.mayPair(3));
+    TEST_ASSERT_FALSE(pairing.mustDisconnect(1000 * kSecond));
+    pairing.disconnected();
+    pairing.connected(4);
+    TEST_ASSERT_FALSE(pairing.mayPair(5));
+}
+
+void failed_pairing_leaves_the_window_open() {
+    Pairing pairing;
+    pairing.openWindow(0);
+    pairing.connected(1);
+    pairing.mayPair(2);
+    pairing.secured(false, false, 0);
+    TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
+    TEST_ASSERT_FALSE(pairing.takePaired());
+    TEST_ASSERT_TRUE(pairing.mayPair(3));
+}
+
+void known_phone_needs_no_window_and_does_not_use_it_up() {
+    Pairing pairing;
+    pairing.connected(0);
+    pairing.secured(true, true, 16);
+    const uint32_t first = pairing.client();
+    TEST_ASSERT_NOT_EQUAL(0, first);
+    TEST_ASSERT_FALSE(pairing.takePaired());
+    pairing.disconnected();
+    TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
+    pairing.openWindow(1);
+    pairing.connected(2);
+    pairing.secured(true, true, 16);
+    TEST_ASSERT_NOT_EQUAL(0, pairing.client());
+    TEST_ASSERT_NOT_EQUAL(first, pairing.client());
+    TEST_ASSERT_TRUE(pairing.windowOpen(3));
+}
+
+void weak_links_are_not_trusted() {
+    for (int weakness = 0; weakness < 2; weakness++) {
+        Pairing pairing;
+        pairing.openWindow(0);
+        pairing.connected(1);
+        pairing.mayPair(1);
+        pairing.secured(true, weakness != 0, weakness != 1 ? 16 : 15);
+        TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
+        TEST_ASSERT_TRUE(pairing.mustDisconnect(2));
+        TEST_ASSERT_FALSE(pairing.takePaired());
+        // It can't become trusted anymore.
+        TEST_ASSERT_FALSE(pairing.mayPair(2));
+        pairing.secured(true, true, 16);
+        TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
+    }
+}
+
+void untrusted_clients_have_to_go() {
+    Pairing pairing;
+    TEST_ASSERT_FALSE(pairing.mustDisconnect(1000 * kSecond));
+    pairing.connected(5);
+    TEST_ASSERT_FALSE(pairing.mustDisconnect(4 + Pairing::kPatienceUs));
+    TEST_ASSERT_TRUE(pairing.mustDisconnect(5 + Pairing::kPatienceUs));
+    pairing.disconnected();
+    TEST_ASSERT_FALSE(pairing.mustDisconnect(1000 * kSecond));
+
+    // More time to confirm the question on the phone, but only once
+    pairing.openWindow(0);
+    pairing.connected(0);
+    TEST_ASSERT_FALSE(pairing.mustDisconnect(Pairing::kPairingPatienceUs - 1));
+    TEST_ASSERT_TRUE(pairing.mayPair(kSecond));
+    TEST_ASSERT_TRUE(pairing.mayPair(2 * kSecond));
+    const uint64_t end = kSecond + Pairing::kPairingPatienceUs;
+    TEST_ASSERT_FALSE(pairing.mustDisconnect(end - 1));
+    TEST_ASSERT_TRUE(pairing.mustDisconnect(end));
+}
+
+void opening_the_window_or_dropping_ends_the_trust() {
+    Pairing pairing;
+    pairing.connected(0);
+    pairing.secured(true, true, 16);
+    pairing.openWindow(1);
+    TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
+    TEST_ASSERT_TRUE(pairing.mustDisconnect(1));
+    pairing.disconnected();
+    pairing.connected(2);
+    TEST_ASSERT_FALSE(pairing.mustDisconnect(3));
+    pairing.secured(true, true, 16);
+    pairing.drop();
+    TEST_ASSERT_EQUAL_UINT32(0, pairing.client());
+    TEST_ASSERT_TRUE(pairing.mustDisconnect(3));
+}
+
+void losses_are_reported_once() {
+    LossReport report;
+    TEST_ASSERT_EQUAL_UINT32(0, report.pending(0));
+    TEST_ASSERT_EQUAL_UINT32(5, report.pending(5));
+    // Not printed yet
+    TEST_ASSERT_EQUAL_UINT32(7, report.pending(7));
+    report.reported(7);
+    TEST_ASSERT_EQUAL_UINT32(0, report.pending(7));
+    TEST_ASSERT_EQUAL_UINT32(2, report.pending(9));
+    // Cleared, and lost three more since then
+    TEST_ASSERT_EQUAL_UINT32(3, report.pending(3));
 }
 
 void detector_finds_the_rate() {
@@ -214,20 +577,109 @@ void detector_gives_up_and_goes_back() {
     }
 }
 
-void button_reports_a_press_once() {
+void detector_keeps_the_first_rate_when_started_twice() {
+    using Action = BitrateDetector::Action;
+    BitrateDetector detector;
+    detector.start(125, 0);
+    uint64_t now = BitrateDetector::kListenUs;
+    detector.update(0, 0, now);
+    detector.start(detector.bitrate(), now);
+    Action action;
+
+    do {
+        now += BitrateDetector::kListenUs;
+        action = detector.update(0, 0, now);
+    } while (action == Action::TryNext);
+
+    TEST_ASSERT_TRUE(action == Action::GaveUp);
+    TEST_ASSERT_EQUAL_UINT16(125, detector.bitrate());
+    // After the end, the current one counts again.
+    detector.start(500, now);
+
+    do {
+        now += BitrateDetector::kListenUs;
+        action = detector.update(0, 0, now);
+    } while (action == Action::TryNext);
+
+    TEST_ASSERT_EQUAL_UINT16(500, detector.bitrate());
+}
+
+void detector_finds_a_slow_bus() {
+    using Action = BitrateDetector::Action;
+    BitrateDetector detector;
+    detector.start(1000, 0);
+    TEST_ASSERT_TRUE(detector.update(1, 0, BitrateDetector::kListenUs - 1) ==
+                     Action::Wait);
+    TEST_ASSERT_TRUE(detector.update(1, 0, BitrateDetector::kListenUs) ==
+                     Action::Found);
+    TEST_ASSERT_EQUAL_UINT16(250, detector.bitrate());
+    // But not together with errors
+    detector.start(1000, 0);
+    TEST_ASSERT_TRUE(detector.update(2, 1, BitrateDetector::kListenUs) ==
+                     Action::TryNext);
+}
+
+void button_ignores_bounces_and_the_start() {
+    using Press = Button::Press;
     Button button;
     // Held during the start
-    TEST_ASSERT_FALSE(button.update(true, 0));
-    TEST_ASSERT_FALSE(button.update(true, kSecond));
-    button.update(false, 2 * kSecond);
-    TEST_ASSERT_FALSE(button.update(false, 3 * kSecond));
+    expectPress(Press::None, button, true, 0);
+    expectPress(Press::None, button, true, 20 * kSecond);
+    TEST_ASSERT_FALSE(button.heldLong());
+    expectPress(Press::None, button, false, 21 * kSecond);
+    expectPress(Press::None, button, false, 22 * kSecond);
     // Bouncing
-    TEST_ASSERT_FALSE(button.update(true, 4 * kSecond));
-    TEST_ASSERT_FALSE(button.update(false, 4 * kSecond + 20000));
-    TEST_ASSERT_FALSE(button.update(true, 4 * kSecond + 25000));
-    TEST_ASSERT_FALSE(button.update(true, 4 * kSecond + 54999));
-    TEST_ASSERT_TRUE(button.update(true, 4 * kSecond + 55000));
-    TEST_ASSERT_FALSE(button.update(true, 5 * kSecond));
+    const uint64_t t = 30 * kSecond;
+    expectPress(Press::None, button, true, t);
+    expectPress(Press::None, button, false, t + 20000);
+    expectPress(Press::None, button, false, t + 60000);
+    expectPress(Press::None, button, true, t + 70000);
+    expectPress(Press::None, button, true, t + 100000);
+    expectPress(Press::None, button, false, t + 200000);
+    expectPress(Press::None, button, false, t + 229999);
+    expectPress(Press::Short, button, false, t + 230000);
+    expectPress(Press::None, button, false, t + kSecond);
+}
+
+Button::Press holdFor(uint64_t us) {
+    Button button;
+    button.update(false, 0);
+    button.update(false, kSecond);
+    const uint64_t start = 2 * kSecond;
+    button.update(true, start);
+    button.update(true, start + Button::kStableUs);
+    button.update(true, start + us - 1);
+    button.update(false, start + us);
+
+    return button.update(false, start + us + Button::kStableUs);
+}
+
+void button_tells_presses_apart() {
+    using Press = Button::Press;
+    TEST_ASSERT_TRUE(holdFor(Button::kShortUs - 1) == Press::Short);
+    TEST_ASSERT_TRUE(holdFor(Button::kShortUs) == Press::None);
+    TEST_ASSERT_TRUE(holdFor(Button::kLongUs - 1) == Press::None);
+    TEST_ASSERT_TRUE(holdFor(Button::kLongUs) == Press::Long);
+    TEST_ASSERT_TRUE(holdFor(Button::kVeryLongUs - 1) == Press::Long);
+}
+
+void very_long_press_is_reported_while_held() {
+    using Press = Button::Press;
+    Button button;
+    button.update(false, 0);
+    button.update(false, kSecond);
+    const uint64_t start = 2 * kSecond;
+    button.update(true, start);
+    expectPress(Press::None, button, true, start + Button::kLongUs - 1);
+    TEST_ASSERT_FALSE(button.heldLong());
+    expectPress(Press::None, button, true, start + Button::kLongUs);
+    TEST_ASSERT_TRUE(button.heldLong());
+    expectPress(Press::None, button, true, start + Button::kVeryLongUs - 1);
+    expectPress(Press::VeryLong, button, true, start + Button::kVeryLongUs);
+    TEST_ASSERT_FALSE(button.heldLong());
+    expectPress(Press::None, button, true, start + 2 * Button::kVeryLongUs);
+    expectPress(Press::None, button, false, start + 3 * Button::kVeryLongUs);
+    expectPress(Press::None, button, false, start + 4 * Button::kVeryLongUs);
 }
 
 void status_has_the_documented_bytes() {
@@ -246,12 +698,15 @@ void status_has_the_documented_bytes() {
     status.lostInDriver = 6;
     status.lostInStream = 7;
     status.uptimeUs = 0x0102030405060708ULL;
+    status.filterSize = 2;
+    status.leftOut = 0x0a0b;
     uint8_t out[kStatusSize];
     encodeStatus(status, out);
-    const uint8_t expected[] = {1, 0x19, 1, 0, 250, 0, 1, 2, 3, 0,
+    const uint8_t expected[] = {1, 0x39, 1, 0, 250, 0, 1, 2, 3, 0,
                                 4, 3,    2, 1, 4,   0, 0, 0, 5, 0,
                                 0, 0,    6, 0, 0,   0, 7, 0, 0, 0,
-                                8, 7,    6, 5, 4,   3, 2, 1};
+                                8, 7,    6, 5, 4,   3, 2, 1, 2, 0x0b,
+                                0x0a, 0, 0};
     TEST_ASSERT_EQUAL(sizeof(expected), kStatusSize);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, kStatusSize);
     status = Status();
@@ -260,6 +715,7 @@ void status_has_the_documented_bytes() {
     status.normalMode = true;
     encodeStatus(status, out);
     TEST_ASSERT_EQUAL_HEX8(0x06, out[1]);
+    TEST_ASSERT_EQUAL_UINT8(0, out[38]);
     TEST_ASSERT_EQUAL_UINT8(1, out[3]);
 }
 
@@ -273,9 +729,30 @@ int main() {
     RUN_TEST(gate_closes_by_itself);
     RUN_TEST(press_or_disarm_closes_the_gate);
     RUN_TEST(only_allowed_frames_pass);
+    RUN_TEST(only_the_client_of_the_press_can_open_the_gate);
+    RUN_TEST(gate_needs_a_proven_bit_rate);
+    RUN_TEST(a_forgotten_mark_permits_only_exact_data);
+    RUN_TEST(allowlist_mistakes_permit_nothing_extra);
+    RUN_TEST(rate_proof_needs_clean_and_recent_frames);
+    RUN_TEST(empty_filter_records_everything);
+    RUN_TEST(filter_compares_both_limits_and_the_type);
+    RUN_TEST(filter_refuses_bad_ranges_and_too_many);
+    RUN_TEST(filter_draft_is_all_or_nothing);
+    RUN_TEST(pairing_needs_the_window);
+    RUN_TEST(one_new_bond_closes_the_window);
+    RUN_TEST(failed_pairing_leaves_the_window_open);
+    RUN_TEST(known_phone_needs_no_window_and_does_not_use_it_up);
+    RUN_TEST(weak_links_are_not_trusted);
+    RUN_TEST(untrusted_clients_have_to_go);
+    RUN_TEST(opening_the_window_or_dropping_ends_the_trust);
+    RUN_TEST(losses_are_reported_once);
     RUN_TEST(detector_finds_the_rate);
     RUN_TEST(detector_gives_up_and_goes_back);
-    RUN_TEST(button_reports_a_press_once);
+    RUN_TEST(detector_keeps_the_first_rate_when_started_twice);
+    RUN_TEST(detector_finds_a_slow_bus);
+    RUN_TEST(button_ignores_bounces_and_the_start);
+    RUN_TEST(button_tells_presses_apart);
+    RUN_TEST(very_long_press_is_reported_while_held);
     RUN_TEST(status_has_the_documented_bytes);
     return UNITY_END();
 }

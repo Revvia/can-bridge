@@ -10,8 +10,7 @@ bool matches(const AllowedFrame &allowed, const CanFrame &frame) {
     }
 
     for (uint8_t i = 0; i < frame.dlc; i++) {
-        if ((frame.data[i] & allowed.mask[i]) !=
-            (allowed.value[i] & allowed.mask[i])) {
+        if (((frame.data[i] ^ allowed.value[i]) & ~allowed.open[i]) != 0) {
             return false;
         }
     }
@@ -21,15 +20,23 @@ bool matches(const AllowedFrame &allowed, const CanFrame &frame) {
 
 }  // namespace
 
+void TransmitGate::setClient(uint32_t client) {
+    if (client != client_) {
+        client_ = client;
+        disarm();
+    }
+}
+
 void TransmitGate::buttonPressed(uint64_t nowUs) {
     if (armed(nowUs)) {
         disarm();
-    } else {
+    } else if (client_ != 0) {
         buttonUntilUs_ = nowUs + kButtonValidUs;
     }
 }
 
-CommandResult TransmitGate::arm(uint8_t seconds, uint64_t nowUs) {
+CommandResult TransmitGate::arm(uint32_t client, uint8_t seconds,
+                                bool rateProven, uint64_t nowUs) {
     if (count_ == 0) {
         return CommandResult::NothingAllowed;
     }
@@ -38,7 +45,12 @@ CommandResult TransmitGate::arm(uint8_t seconds, uint64_t nowUs) {
         return CommandResult::BadValue;
     }
 
-    if (nowUs >= buttonUntilUs_) {
+    // Doesn't use up the press, so that it can be tried again.
+    if (!rateProven) {
+        return CommandResult::RateNotProven;
+    }
+
+    if (client == 0 || client != client_ || nowUs >= buttonUntilUs_) {
         return CommandResult::NeedsButton;
     }
 

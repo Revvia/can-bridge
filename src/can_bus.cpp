@@ -116,6 +116,13 @@ void CanBus::clear() {
     stats_.sent = 0;
     stats_.busErrors = 0;
     stats_.lost = 0;
+    stats_.leftOut = 0;
+}
+
+void CanBus::setFilter(const IdFilter &filter) {
+    std::lock_guard<std::mutex> guard(mutex_);
+    filter_ = filter;
+    stats_.filterSize = static_cast<uint8_t>(filter.size());
 }
 
 void CanBus::allowSendingUntil(uint64_t timeUs) {
@@ -132,20 +139,33 @@ void CanBus::run(void *self) {
     }
 }
 
-void CanBus::step() {
-    const uint64_t nowUs = now();
-    bool wantNormal;
-
+// Normal mode also acknowledges and sends error frames, which nothing else here
+// checks. So it is only for a bit rate that was just proven by listening.
+bool CanBus::mayBeNormal(uint64_t nowUs) {
     {
         std::lock_guard<std::mutex> guard(mutex_);
-        wantNormal = nowUs < sendingUntilUs_;
+
+        if (nowUs >= sendingUntilUs_) {
+            return false;
+        }
     }
 
-    if (open_ && normal_ != wantNormal) {
+    return !detector_.active() && (normal_ || proof_.valid(nowUs));
+}
+
+void CanBus::step() {
+    const uint64_t nowUs = now();
+
+    if (normal_ && !mayBeNormal(nowUs)) {
         close(BusState::Closed);
     }
 
     handleRequests(nowUs);
+    const bool wantNormal = mayBeNormal(nowUs);
+
+    if (open_ && normal_ != wantNormal) {
+        close(BusState::Closed);
+    }
 
     if (!open_ && nowUs >= retryAtUs_ && !open(wantNormal)) {
         retryAtUs_ = nowUs + kRetryUs;
@@ -172,6 +192,12 @@ void CanBus::handleRequests(uint64_t nowUs) {
 
         close(BusState::Closed);
         retryAtUs_ = 0;
+        proof_.reset();
+
+        {
+            std::lock_guard<std::mutex> guard(mutex_);
+            sendingUntilUs_ = 0;
+        }
 
         if (request.kind == Request::Kind::Detect) {
             detector_.start(bitrateKbit_, nowUs);
@@ -223,8 +249,16 @@ void CanBus::record(CanFrame frame, bool sent) {
     std::lock_guard<std::mutex> guard(mutex_);
     // With the lock held, so that the times in the ring never go back.
     frame.timeUs = now();
-    ring_.push(frame);
     (sent ? stats_.sent : stats_.received) += 1;
+
+    // What this device sent itself is always recorded.
+    if (!sent && !filter_.records(frame)) {
+        stats_.leftOut += 1;
+        return;
+    }
+
+    frame.filtered = filter_.active();
+    ring_.push(frame);
 }
 
 void CanBus::checkDriver(uint64_t nowUs) {
@@ -246,6 +280,13 @@ void CanBus::checkDriver(uint64_t nowUs) {
     }
 
     countProblems(info);
+    proof_.update(receivedHere_, driverErrors_ + driverLost_, nowUs);
+
+    {
+        std::lock_guard<std::mutex> guard(mutex_);
+        stats_.rateProven =
+            !normal_ && !detector_.active() && proof_.valid(nowUs);
+    }
 
     if (info.state == TWAI_STATE_BUS_OFF) {
         {
@@ -318,6 +359,7 @@ bool CanBus::open(bool normal) {
     receivedHere_ = 0;
     driverLost_ = 0;
     driverErrors_ = 0;
+    proof_.reset();
 
     if (twai_start() != ESP_OK) {
         close(BusState::Closed);
@@ -371,4 +413,5 @@ void CanBus::close(BusState reason) {
     stats_.state = reason;
     stats_.normalMode = false;
     stats_.silent = false;
+    stats_.rateProven = false;
 }

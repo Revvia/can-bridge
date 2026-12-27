@@ -8,6 +8,8 @@ constexpr Color kBlue = {0, 0, kFull};
 constexpr Color kGreen = {0, kFull, 0};
 constexpr Color kRed = {kFull, 0, 0};
 constexpr Color kOrange = {kFull, kFull / 3, 0};
+constexpr Color kCyan = {0, kFull * 2 / 3, kFull * 2 / 3};
+constexpr Color kWhite = {kFull * 2 / 3, kFull * 2 / 3, kFull * 2 / 3};
 constexpr Color kPurple = {kFull * 2 / 3, 0, kFull};
 
 // A number of short blinks and then a pause. All in milliseconds.
@@ -53,8 +55,21 @@ Color LedPatterns::at(uint64_t nowUs) const {
         return kOff;
     }
 
+    // Answers to the button come before everything that only reports.
+    if (nowUs < deletedUntilUs_) {
+        return kWhite;
+    }
+
+    if (nowUs < pairedUntilUs_) {
+        return kGreen;
+    }
+
+    if (pairing_) {
+        return nowMs % 1000 < 500 ? kCyan : kOff;
+    }
+
     if (broken_) {
-        return kRed;
+        return nowMs % 1500 < 1000 ? kRed : kOff;
     }
 
     if (nowUs < errorUntilUs_) {

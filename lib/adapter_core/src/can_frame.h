@@ -9,6 +9,8 @@ struct CanFrame {
     bool remote = false;
     // True for a frame that this device sent itself.
     bool sent = false;
+    // True when an ID filter was in use, so that other frames may be missing.
+    bool filtered = false;
     // The raw length code. CAN allows 9 to 15, which also mean 8 bytes.
     uint8_t dlc = 0;
     uint8_t data[8] = {};

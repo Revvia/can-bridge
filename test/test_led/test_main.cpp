@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <functional>
 #include <string>
+#include <utility>
 
+#include "led_events.h"
 #include "led_patterns.h"
 
 namespace {
@@ -16,6 +18,10 @@ char name(Color color) {
     }
 
     if (color.blue > 0) {
+        if (color.green > 0) {
+            return color.red > 0 ? 'W' : 'C';
+        }
+
         return color.red > 0 ? 'P' : 'B';
     }
 
@@ -131,11 +137,74 @@ void every_sent_frame_shows_but_not_too_fast() {
         show(busy, 12, [&](uint64_t now) { busy.sent(now); }).c_str());
 }
 
-void broken_hardware_is_steady_red() {
+void broken_hardware_is_long_red() {
     LedPatterns led;
     led.setBroken(true);
     led.setConnected(true);
-    TEST_ASSERT_EQUAL_STRING("RRRRRRRRRR", show(led, 10).c_str());
+    // An error at the same time doesn't hide it.
+    led.busError(30000 * kMs);
+    TEST_ASSERT_EQUAL_STRING("RRRRRRRRRR.....RRRRRRRRRR.....",
+                             show(led, 30).c_str());
+}
+
+void pairing_blinks_evenly_and_comes_first() {
+    LedPatterns led;
+    led.setPairing(true);
+    led.setBroken(true);
+    TEST_ASSERT_EQUAL_STRING("CCCCC.....CCCCC.....", show(led, 20).c_str());
+    led.paired(30000 * kMs);
+    TEST_ASSERT_EQUAL_STRING("GGGGGGGGGGGGGGGGGGGGCCCCC",
+                             show(led, 25).c_str());
+}
+
+void deleting_bonds_is_long_white() {
+    LedPatterns led;
+    led.setConnected(true);
+    led.setPairing(true);
+    led.bondsDeleted(30000 * kMs);
+    TEST_ASSERT_EQUAL_STRING("WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWCC",
+                             show(led, 42).c_str());
+}
+
+BusCounts counts(uint32_t received, uint32_t sent, uint32_t problems,
+                 bool detecting = false) {
+    BusCounts result;
+    result.received = received;
+    result.sent = sent;
+    result.problems = problems;
+    result.detecting = detecting;
+
+    return result;
+}
+
+void only_growing_counters_are_events() {
+    for (const auto &[grown, expected] :
+         {std::pair(counts(6, 5, 5), 'G'), std::pair(counts(5, 6, 5), 'O'),
+          std::pair(counts(5, 5, 6), 'R'), std::pair(counts(5, 5, 5), 'B'),
+          std::pair(counts(0, 0, 0), 'B')}) {
+        LedPatterns led;
+        LedEvents events;
+        led.setConnected(true);
+        events.update(counts(5, 5, 5), led, 0);
+        events.update(grown, led, 30000 * kMs);
+        TEST_ASSERT_EQUAL(expected, name(led.at(30000 * kMs)));
+        // Nothing new, and the last event is long ago.
+        events.update(grown, led, 33000 * kMs);
+        TEST_ASSERT_EQUAL('B', name(led.at(33000 * kMs)));
+    }
+}
+
+void errors_of_a_search_mean_nothing() {
+    LedPatterns led;
+    LedEvents events;
+    led.setConnected(true);
+    events.update(counts(0, 0, 1, true), led, 30000 * kMs);
+    TEST_ASSERT_EQUAL('B', name(led.at(30000 * kMs)));
+    // The last ones are counted when it ends.
+    events.update(counts(0, 0, 2), led, 30000 * kMs);
+    TEST_ASSERT_EQUAL('B', name(led.at(30000 * kMs)));
+    events.update(counts(0, 0, 3), led, 30000 * kMs);
+    TEST_ASSERT_EQUAL('R', name(led.at(30000 * kMs)));
 }
 
 void never_brighter_than_the_limit() {
@@ -145,9 +214,15 @@ void never_brighter_than_the_limit() {
     for (uint64_t ms = 1000; ms < 20000; ms += 7) {
         led.setArmed(ms > 6000 && ms < 9000);
         led.setConnected(ms > 4000);
+        led.setPairing(ms > 12000 && ms < 14000);
+        led.setBroken(ms > 15000 && ms < 17000);
 
         if (ms == 9001) {
             led.sent(ms * kMs);
+        }
+
+        if (ms == 10002) {
+            led.bondsDeleted(ms * kMs);
         }
 
         const Color color = led.at(ms * kMs);
@@ -167,7 +242,11 @@ int main() {
     RUN_TEST(errors_blink_three_times);
     RUN_TEST(armed_blinks_twice);
     RUN_TEST(every_sent_frame_shows_but_not_too_fast);
-    RUN_TEST(broken_hardware_is_steady_red);
+    RUN_TEST(broken_hardware_is_long_red);
+    RUN_TEST(pairing_blinks_evenly_and_comes_first);
+    RUN_TEST(deleting_bonds_is_long_white);
+    RUN_TEST(only_growing_counters_are_events);
+    RUN_TEST(errors_of_a_search_mean_nothing);
     RUN_TEST(never_brighter_than_the_limit);
     return UNITY_END();
 }

@@ -9,9 +9,13 @@ constexpr int kCandidateCount = sizeof(kCandidates) / sizeof(kCandidates[0]);
 }  // namespace
 
 void BitrateDetector::start(uint16_t currentKbit, uint64_t nowUs) {
+    // During a search, the current one is only a candidate.
+    if (!active_) {
+        before_ = currentKbit;
+    }
+
     active_ = true;
     step_ = 0;
-    before_ = currentKbit;
     bitrate_ = kCandidates[0];
     sinceUs_ = nowUs;
 }
@@ -23,12 +27,17 @@ BitrateDetector::Action BitrateDetector::update(uint32_t frames,
         return Action::Wait;
     }
 
-    if (frames >= kFramesNeeded && frames > errors) {
+    const bool timeIsUp = nowUs - sinceUs_ >= kListenUs;
+    // The checksum of every frame was right, so on a slow bus even one is enough
+    // when there was no error.
+    const bool fewButClean = timeIsUp && frames > 0 && errors == 0;
+
+    if ((frames >= kFramesNeeded && frames > errors) || fewButClean) {
         active_ = false;
         return Action::Found;
     }
 
-    if (nowUs - sinceUs_ < kListenUs) {
+    if (!timeIsUp) {
         return Action::Wait;
     }
 

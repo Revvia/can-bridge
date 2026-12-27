@@ -7,14 +7,25 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 
 #include "command.h"
+#include "pairing.h"
+#include "status.h"
 
 // The Bluetooth service. Bluetooth has its own task. That one only puts commands
-// in a queue, and everything else here is for loop().
-class BleLink : NimBLEServerCallbacks, NimBLECharacteristicCallbacks {
+// in a queue and answers questions about pairing, and everything else here is for
+// loop().
+//
+// Only a client that is encrypted with the key of a stored bond gets or changes
+// anything. The library checks the encryption, and this checks both again.
+class BleLink : NimBLEServerCallbacks,
+                NimBLECharacteristicCallbacks,
+                NimBLEDeviceCallbacks {
 public:
     struct RawCommand {
+        // The number of the client that wrote it
+        uint32_t client;
         uint8_t length;
         // One more than any valid command, so that a longer one stays invalid
         uint8_t data[kMaxCommandSize + 1];
@@ -25,29 +36,53 @@ public:
 
     void begin();
 
-    bool connected() const { return connection_ != BLE_HS_CONN_HANDLE_NONE; }
-    // True once after each connection that ended
-    bool takeDisconnected() { return disconnected_.exchange(false); }
+    // Disconnects clients that aren't trusted in time. Call this often.
+    void update();
+
+    // The number of the trusted client, or 0. Another connection has another
+    // number, even when it is the same phone.
+    uint32_t client();
+
+    // Lets one new phone pair, for a short time.
+    void openPairing();
+    bool pairingOpen();
+    // True once after each new bond
+    bool takePaired();
+    // Returns true when no bond is left.
+    bool deleteBonds();
+
     bool takeCommand(RawCommand &command);
 
     // The size that fits in one notification now
     size_t packetSize() const;
-    bool wantsFrames() const { return framesWanted_; }
+    bool wantsFrames() { return framesWanted_ && client() != 0; }
 
     // Returns false when it could not be queued. Try again later.
     bool sendFrames(const uint8_t *data, size_t size);
     void answer(const uint8_t *data, size_t size);
-    void publishStatus(const uint8_t *data, size_t size);
+    void publishStatus(const uint8_t (&data)[kStatusSize]);
+
+    // For the library, in its task: asked for every request to pair.
+    static bool allowPairing();
 
 private:
     void onConnect(NimBLEServer *server, NimBLEConnInfo &info) override;
     void onDisconnect(NimBLEServer *server, NimBLEConnInfo &info,
                       int reason) override;
     void onMTUChange(uint16_t mtu, NimBLEConnInfo &info) override;
+    void onAuthenticationComplete(NimBLEConnInfo &info) override;
+    uint32_t onPassKeyDisplay() override;
+    void onPassKeyEntry(NimBLEConnInfo &info) override;
+    void onConfirmPassKey(NimBLEConnInfo &info, uint32_t pin) override;
+    int onStoreStatus(ble_store_status_event *event, void *arg) override;
+    void onRead(NimBLECharacteristic *characteristic,
+                NimBLEConnInfo &info) override;
     void onWrite(NimBLECharacteristic *characteristic,
                  NimBLEConnInfo &info) override;
     void onSubscribe(NimBLECharacteristic *characteristic, NimBLEConnInfo &info,
                      uint16_t value) override;
+
+    static BleLink *instance_;
 
     NimBLECharacteristic *status_ = nullptr;
     NimBLECharacteristic *frames_ = nullptr;
@@ -55,8 +90,12 @@ private:
     QueueHandle_t commands_ = nullptr;
     std::atomic<uint16_t> connection_{BLE_HS_CONN_HANDLE_NONE};
     std::atomic<uint16_t> mtu_{BLE_ATT_MTU_DFLT};
-    std::atomic<bool> disconnected_{false};
     std::atomic<bool> statusWanted_{false};
     std::atomic<bool> framesWanted_{false};
     std::atomic<bool> answersWanted_{false};
+
+    // Protects what is below. Don't call the library while holding it.
+    std::mutex mutex_;
+    Pairing pairing_;
+    uint8_t statusData_[kStatusSize] = {};
 };

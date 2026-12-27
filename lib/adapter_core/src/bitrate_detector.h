@@ -17,7 +17,8 @@ public:
     static constexpr int kRounds = 3;
     static constexpr uint32_t kFramesNeeded = 3;
 
-    // Open the bus at bitrate() after this.
+    // Open the bus at bitrate() after this. During a search it begins again, and
+    // the rate to go back to stays the first one.
     void start(uint16_t currentKbit, uint64_t nowUs);
     void stop() { active_ = false; }
 

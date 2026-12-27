@@ -11,6 +11,8 @@
 #include "bitrate_detector.h"
 #include "can_frame.h"
 #include "frame_ring.h"
+#include "id_filter.h"
+#include "rate_proof.h"
 #include "status.h"
 #include "transmit_gate.h"
 
@@ -27,6 +29,11 @@ struct CanStats {
     uint32_t sent = 0;
     uint32_t busErrors = 0;
     uint32_t lost = 0;
+    // Received, but the ID filter didn't want them
+    uint32_t leftOut = 0;
+    uint8_t filterSize = 0;
+    // Enough frames without an error just now. Needed for sending.
+    bool rateProven = false;
 };
 
 // Records the bus from its own task.
@@ -55,13 +62,22 @@ public:
     // Also clears the ring.
     void clear();
 
-    // The bus is only opened for sending until this time. The CAN task closes
-    // it then without being told. 0 closes it now.
+    // From the next frame on. This only chooses what is kept in memory. The CAN
+    // hardware doesn't know about it, so the bus isn't touched, and finding the
+    // bit rate still sees every frame.
+    void setFilter(const IdFilter &filter);
+
+    // The bus is only opened for sending until this time, and only when the bit
+    // rate is proven. The CAN task closes it then without being told. 0 closes it
+    // now. Changing the bit rate also ends this.
     void allowSendingUntil(uint64_t timeUs);
 
     // The only way to send. Refuses everything that the gate doesn't permit.
     // Nothing calls this in version 1.
     bool send(const CanFrame &frame, const TransmitGate &gate);
+
+    // What the task does again and again. Public for the tests.
+    void step();
 
 private:
     struct Request {
@@ -71,7 +87,7 @@ private:
     };
 
     static void run(void *self);
-    void step();
+    bool mayBeNormal(uint64_t nowUs);
     void handleRequests(uint64_t nowUs);
     void transmit(const CanFrame &frame);
     void receive();
@@ -89,9 +105,11 @@ private:
     std::mutex mutex_;
     CanStats stats_;
     uint64_t sendingUntilUs_ = 0;
+    IdFilter filter_;
 
     // Only used by the task
     BitrateDetector detector_;
+    RateProof proof_;
     uint16_t bitrateKbit_ = kDefaultBitrateKbit;
     bool open_ = false;
     bool normal_ = false;

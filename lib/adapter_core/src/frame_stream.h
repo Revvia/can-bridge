@@ -9,9 +9,9 @@
 class FrameStream {
 public:
     // The first byte. Not 1, so that a log that also has status messages, which
-    // begin with 1, can be sorted out later.
-    static constexpr uint8_t kFormatVersion = 0xc1;
-    static constexpr size_t kHeaderSize = 18;
+    // begin with 1, can be sorted out later. c1 was a draft without the filter.
+    static constexpr uint8_t kFormatVersion = 0xc2;
+    static constexpr size_t kHeaderSize = 22;
     static constexpr size_t kMaxRecordSize = 15;
     // With less room than this, not every frame fits and nothing is sent.
     static constexpr size_t kMinPacketSize = kHeaderSize + kMaxRecordSize;
@@ -30,9 +30,10 @@ public:
 
     // Returns the packet's size, or 0 when there is nothing to send yet. The
     // same frames come again until commit(), so a failed send loses nothing.
-    // lostEarlier counts frames that never reached the ring.
+    // lostEarlier counts frames that never reached the ring, and leftOut those
+    // that the ID filter didn't want.
     size_t build(uint8_t *out, size_t capacity, uint32_t lostEarlier,
-                 uint64_t nowUs);
+                 uint32_t leftOut, uint64_t nowUs);
     void commit();
 
     uint32_t lost() const { return cursor_.lost(); }

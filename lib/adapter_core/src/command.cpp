@@ -3,6 +3,15 @@
 #include "bitrate.h"
 #include "transmit_gate.h"
 
+namespace {
+
+uint32_t readU32(const uint8_t *data) {
+    return data[0] | (data[1] << 8) | (data[2] << 16) |
+           (static_cast<uint32_t>(data[3]) << 24);
+}
+
+}  // namespace
+
 CommandResult parseCommand(const uint8_t *data, size_t length,
                            Command &command) {
     if (length == 0) {
@@ -17,14 +26,20 @@ CommandResult parseCommand(const uint8_t *data, size_t length,
         case CommandKind::Version:
         case CommandKind::Stop:
         case CommandKind::Clear:
+        case CommandKind::RecordAll:
+        case CommandKind::FilterBegin:
             expected = 1;
             break;
         case CommandKind::Start:
+        case CommandKind::FilterUse:
             expected = 2;
             break;
         case CommandKind::SetBitrate:
         case CommandKind::SetMode:
             expected = 3;
+            break;
+        case CommandKind::FilterAdd:
+            expected = 10;
             break;
         default:
             return CommandResult::UnknownCommand;
@@ -56,6 +71,16 @@ CommandResult parseCommand(const uint8_t *data, size_t length,
 
         parsed.transmit = data[1] == 1;
         parsed.seconds = data[2];
+    } else if (parsed.kind == CommandKind::FilterAdd) {
+        parsed.range.extended = data[1] == 1;
+        parsed.range.first = readU32(data + 2);
+        parsed.range.last = readU32(data + 6);
+
+        if (data[1] > 1 || !parsed.range.valid()) {
+            return CommandResult::BadValue;
+        }
+    } else if (parsed.kind == CommandKind::FilterUse) {
+        parsed.count = data[1];
     }
 
     command = parsed;

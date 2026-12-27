@@ -1,7 +1,6 @@
 #include <Arduino.h>
 #include <esp_timer.h>
 
-#include <algorithm>
 #include <array>
 #include <mutex>
 
@@ -14,7 +13,10 @@
 #include "command.h"
 #include "frame_ring.h"
 #include "frame_stream.h"
+#include "id_filter.h"
+#include "led_events.h"
 #include "led_patterns.h"
+#include "loss_report.h"
 #include "status.h"
 #include "transmit_gate.h"
 
@@ -24,6 +26,8 @@ constexpr uint8_t kVersion[] = {1, 0, 0};
 constexpr size_t kRingCapacity = 4096;
 constexpr uint64_t kStatusIntervalUs = 1000000;
 constexpr int kPacketsPerLoop = 3;
+
+using Press = Button::Press;
 
 // The frames that may be sent. It must stay empty until it was measured which
 // frames only read from the controller. The check below makes sure that this isn't
@@ -40,6 +44,8 @@ TransmitGate gate(kAllowedFrames.data(), kAllowedFrames.size());
 BleLink ble;
 Button button;
 LedPatterns led;
+LedEvents ledEvents;
+FilterDraft filterDraft;
 
 uint64_t now() { return static_cast<uint64_t>(esp_timer_get_time()); }
 
@@ -48,11 +54,16 @@ void closeGate() {
     can.allowSendingUntil(0);
 }
 
-CommandResult execute(const Command &command) {
+CommandResult execute(const Command &command, uint32_t client) {
     switch (command.kind) {
         case CommandKind::Version:
             return CommandResult::Ok;
         case CommandKind::SetBitrate: {
+            if (gate.armed(now())) {
+                return CommandResult::Busy;
+            }
+
+            // An earlier press isn't good for another bit rate.
             closeGate();
             const bool accepted = command.bitrateKbit == 0
                                       ? can.detectBitrate()
@@ -85,13 +96,38 @@ CommandResult execute(const Command &command) {
                 return CommandResult::Ok;
             }
 
-            const CommandResult result = gate.arm(command.seconds, now());
+            // CanBus checks the bit rate again by itself.
+            const CommandResult result = gate.arm(
+                client, command.seconds, can.stats().rateProven, now());
 
             if (result == CommandResult::Ok) {
                 can.allowSendingUntil(gate.openUntilUs());
             }
 
             return result;
+        }
+        case CommandKind::RecordAll:
+            filterDraft.cancel();
+            can.setFilter(IdFilter());
+
+            return CommandResult::Ok;
+        case CommandKind::FilterBegin:
+            filterDraft.begin();
+
+            return CommandResult::Ok;
+        case CommandKind::FilterAdd:
+            return filterDraft.add(command.range) ? CommandResult::Ok
+                                                  : CommandResult::BadFilter;
+        case CommandKind::FilterUse: {
+            IdFilter filter;
+
+            if (!filterDraft.finish(command.count, filter)) {
+                return CommandResult::BadFilter;
+            }
+
+            can.setFilter(filter);
+
+            return CommandResult::Ok;
         }
     }
 
@@ -106,14 +142,19 @@ bool handleCommand() {
         return false;
     }
 
+    // It came from a client that is gone or not trusted anymore.
+    if (raw.client == 0 || raw.client != ble.client()) {
+        return false;
+    }
+
     Command command;
     CommandResult result = parseCommand(raw.data, raw.length, command);
 
     if (result == CommandResult::Ok) {
-        result = execute(command);
+        result = execute(command, raw.client);
     }
 
-    uint8_t answer[9];
+    uint8_t answer[10];
     ByteWriter writer(answer);
     writer.u8((raw.length > 0 ? raw.data[0] : 0) | 0x80);
     writer.u8(static_cast<uint8_t>(result));
@@ -126,6 +167,7 @@ bool handleCommand() {
         writer.u8(kStatusVersion);
         writer.u8(FrameStream::kFormatVersion);
         writer.u16(kRingCapacity);
+        writer.u8(IdFilter::kCapacity);
     }
 
     ble.answer(answer, writer.size());
@@ -137,12 +179,13 @@ void sendFrames() {
     static uint8_t packet[BleLink::kMaxPacketSize];
 
     for (int i = 0; i < kPacketsPerLoop && ble.wantsFrames(); i++) {
-        const uint32_t lostEarlier = can.stats().lost;
+        const CanStats stats = can.stats();
         size_t size;
 
         {
             std::lock_guard<std::mutex> guard(can.mutex());
-            size = stream.build(packet, ble.packetSize(), lostEarlier, now());
+            size = stream.build(packet, ble.packetSize(), stats.lost,
+                                stats.leftOut, now());
         }
 
         if (size == 0 || !ble.sendFrames(packet, size)) {
@@ -153,31 +196,35 @@ void sendFrames() {
     }
 }
 
+bool hasRoomForLine() {
+    return Serial.availableForWrite() >= static_cast<int>(kCandumpLineSize);
+}
+
 // Writes to USB only when a computer reads it and only what fits, so that this
 // never waits.
 void printFrames(const CanStats &stats) {
-    static uint32_t reportedLost = 0;
+    static LossReport lossReport;
+    static bool filtered = false;
     const uint32_t lost = usbCursor.lost() + stats.lost;
 
     if (!Serial) {
         std::lock_guard<std::mutex> guard(can.mutex());
         usbCursor.skipToEnd();
-        reportedLost = lost;
+        lossReport.reported(lost);
+        filtered = false;
         return;
     }
 
-    // After clearing, the count starts again.
-    reportedLost = std::min(reportedLost, lost);
+    const uint32_t newLost = lossReport.pending(lost);
 
-    if (lost != reportedLost && Serial.availableForWrite() >=
-                                    static_cast<int>(kCandumpLineSize)) {
+    if (newLost > 0 && hasRoomForLine()) {
         // Programs that read candump files skip lines like this.
         Serial.printf("# lost %lu frames\n",
-                      static_cast<unsigned long>(lost - reportedLost));
-        reportedLost = lost;
+                      static_cast<unsigned long>(newLost));
+        lossReport.reported(lost);
     }
 
-    while (Serial.availableForWrite() >= static_cast<int>(kCandumpLineSize)) {
+    while (hasRoomForLine()) {
         CanFrame frame;
 
         {
@@ -189,7 +236,18 @@ void printFrames(const CanStats &stats) {
             }
 
             frame = ring.at(usbCursor.position());
-            usbCursor.advance(1);
+
+            if (frame.filtered == filtered) {
+                usbCursor.advance(1);
+            }
+        }
+
+        // The frame itself comes in the next round.
+        if (frame.filtered != filtered) {
+            filtered = frame.filtered;
+            Serial.print(filtered ? "# ID filter on: not every frame is here\n"
+                                  : "# ID filter off\n");
+            continue;
         }
 
         char line[kCandumpLineSize];
@@ -198,25 +256,22 @@ void printFrames(const CanStats &stats) {
 }
 
 void updateLed(const CanStats &stats, uint64_t nowUs) {
-    static CanStats last;
     static Color shown = {0, 0, 0};
 
-    if (stats.received != last.received) {
-        led.received(nowUs);
+    BusCounts counts;
+    counts.received = stats.received;
+    counts.sent = stats.sent;
+    counts.problems = stats.busErrors + stats.busOffCount;
+    counts.detecting = stats.detecting;
+    ledEvents.update(counts, led, nowUs);
+
+    if (ble.takePaired()) {
+        led.paired(nowUs);
     }
 
-    if (stats.sent != last.sent) {
-        led.sent(nowUs);
-    }
-
-    // Trying other bit rates gives errors that mean nothing.
-    if (!stats.detecting && (stats.busErrors != last.busErrors ||
-                             stats.busOffCount != last.busOffCount)) {
-        led.busError(nowUs);
-    }
-
-    last = stats;
-    led.setConnected(ble.connected());
+    led.setConnected(ble.client() != 0);
+    // Already while the button is held, to show that it was long enough
+    led.setPairing(button.heldLong() || ble.pairingOpen());
     led.setArmed(gate.armed(nowUs));
     // It is closed for a moment when the bit rate changes.
     static uint64_t runningUs = 0;
@@ -235,7 +290,7 @@ void publishStatus(const CanStats &stats, uint64_t nowUs) {
     status.streaming = stream.active();
     status.armed = gate.armed(nowUs);
     status.mtuTooSmall =
-        ble.connected() && ble.packetSize() < FrameStream::kMinPacketSize;
+        ble.client() != 0 && ble.packetSize() < FrameStream::kMinPacketSize;
     status.detecting = stats.detecting;
     status.silent = stats.silent;
     status.bus = stats.state;
@@ -250,9 +305,53 @@ void publishStatus(const CanStats &stats, uint64_t nowUs) {
     status.lostInDriver = stats.lost;
     status.lostInStream = stream.lost();
     status.uptimeUs = nowUs;
+    status.filterSize = stats.filterSize;
+    status.leftOut = stats.leftOut;
     uint8_t out[kStatusSize];
     encodeStatus(status, out);
-    ble.publishStatus(out, sizeof(out));
+    ble.publishStatus(out);
+}
+
+void handleButton(uint64_t nowUs) {
+    switch (button.update(digitalRead(board::kButton) == LOW, nowUs)) {
+        case Press::None:
+            return;
+        case Press::Short:
+            gate.buttonPressed(nowUs);
+
+            // A press opens nothing. It only allows the command that does.
+            if (!gate.armed(nowUs)) {
+                can.allowSendingUntil(0);
+            }
+
+            return;
+        case Press::Long:
+            closeGate();
+            ble.openPairing();
+            return;
+        case Press::VeryLong:
+            closeGate();
+
+            if (ble.deleteBonds()) {
+                led.bondsDeleted(nowUs);
+            } else {
+                led.busError(nowUs);
+            }
+    }
+}
+
+// Nothing that one client began goes on with the next one.
+void noticeOtherClient() {
+    static uint32_t lastClient = 0;
+    const uint32_t client = ble.client();
+
+    if (client != lastClient) {
+        lastClient = client;
+        closeGate();
+        gate.setClient(client);
+        stream.stop();
+        filterDraft.cancel();
+    }
 }
 
 }  // namespace
@@ -274,15 +373,9 @@ void loop() {
     static uint16_t busOffCount = 0;
     const uint64_t nowUs = now();
 
-    if (button.update(digitalRead(board::kButton) == LOW, nowUs)) {
-        gate.buttonPressed(nowUs);
-        can.allowSendingUntil(gate.armed(nowUs) ? gate.openUntilUs() : 0);
-    }
-
-    if (ble.takeDisconnected()) {
-        closeGate();
-        stream.stop();
-    }
+    ble.update();
+    noticeOtherClient();
+    handleButton(nowUs);
 
     if (handleCommand()) {
         statusAtUs = nowUs;
