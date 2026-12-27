@@ -27,10 +27,10 @@ CommandResult parseCommand(const uint8_t *data, size_t length,
         case CommandKind::Stop:
         case CommandKind::Clear:
         case CommandKind::RecordAll:
-        case CommandKind::FilterBegin:
             expected = 1;
             break;
         case CommandKind::Start:
+        case CommandKind::FilterBegin:
         case CommandKind::FilterUse:
             expected = 2;
             break;
@@ -71,6 +71,12 @@ CommandResult parseCommand(const uint8_t *data, size_t length,
 
         parsed.transmit = data[1] == 1;
         parsed.seconds = data[2];
+    } else if (parsed.kind == CommandKind::FilterBegin) {
+        if (data[1] > 1) {
+            return CommandResult::BadValue;
+        }
+
+        parsed.allExceptListed = data[1] == 1;
     } else if (parsed.kind == CommandKind::FilterAdd) {
         parsed.range.extended = data[1] == 1;
         parsed.range.first = readU32(data + 2);

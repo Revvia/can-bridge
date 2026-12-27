@@ -11,11 +11,19 @@ bool IdFilter::add(const IdRange &range) {
     return true;
 }
 
-bool IdFilter::records(const CanFrame &frame) const {
-    if (!active()) {
-        return true;
+FilterMode IdFilter::mode() const {
+    if (!allExceptListed_) {
+        return FilterMode::OnlyListed;
     }
 
+    return size_ > 0 ? FilterMode::AllExceptListed : FilterMode::Everything;
+}
+
+bool IdFilter::records(const CanFrame &frame) const {
+    return lists(frame) != allExceptListed_;
+}
+
+bool IdFilter::lists(const CanFrame &frame) const {
     for (size_t i = 0; i < size_; i++) {
         const IdRange &range = ranges_[i];
 
@@ -28,8 +36,8 @@ bool IdFilter::records(const CanFrame &frame) const {
     return false;
 }
 
-void FilterDraft::begin() {
-    filter_ = IdFilter();
+void FilterDraft::begin(bool allExceptListed) {
+    filter_ = IdFilter(allExceptListed);
     begun_ = true;
 }
 
@@ -40,7 +48,8 @@ bool FilterDraft::add(const IdRange &range) {
 }
 
 bool FilterDraft::finish(size_t count, IdFilter &filter) {
-    const bool complete = begun_ && count > 0 && count == filter_.size();
+    const bool complete = begun_ && count == filter_.size() &&
+                          (count > 0 || filter_.mode() == FilterMode::Everything);
     begun_ = false;
 
     if (complete) {

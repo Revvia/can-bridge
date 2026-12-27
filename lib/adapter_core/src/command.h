@@ -37,12 +37,13 @@ enum class CommandResult : uint8_t {
 
 struct Command {
     CommandKind kind = CommandKind::Version;
-    uint16_t bitrateKbit = 0;  // SetBitrate. 0 means find it.
-    bool history = false;      // Start
-    bool transmit = false;     // SetMode
-    uint8_t seconds = 0;       // SetMode with transmit
-    IdRange range;             // FilterAdd
-    uint8_t count = 0;         // FilterUse
+    uint16_t bitrateKbit = 0;      // SetBitrate. 0 means find it.
+    bool history = false;          // Start
+    bool transmit = false;         // SetMode
+    uint8_t seconds = 0;           // SetMode with transmit
+    bool allExceptListed = false;  // FilterBegin
+    IdRange range;                 // FilterAdd
+    uint8_t count = 0;             // FilterUse
 };
 
 constexpr size_t kMaxCommandSize = 10;

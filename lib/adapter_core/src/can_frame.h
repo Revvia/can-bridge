@@ -2,18 +2,29 @@
 
 #include <cstdint>
 
+// Which of the received frames are recorded
+enum class FilterMode : uint8_t {
+    Everything = 0,
+    OnlyListed = 1,
+    AllExceptListed = 2,
+};
+
+// Thousands of these are kept, so it is packed: the flags share one byte.
 struct CanFrame {
     uint64_t timeUs = 0;
     uint32_t id = 0;
-    bool extended = false;
-    bool remote = false;
-    // True for a frame that this device sent itself.
-    bool sent = false;
-    // True when an ID filter was in use, so that other frames may be missing.
-    bool filtered = false;
     // The raw length code. CAN allows 9 to 15, which also mean 8 bytes.
     uint8_t dlc = 0;
     uint8_t data[8] = {};
+    // The one in use when this was recorded. With a filter, other frames may be
+    // missing.
+    FilterMode filterMode = FilterMode::Everything;
+    bool extended : 1;
+    bool remote : 1;
+    // True for a frame that this device sent itself.
+    bool sent : 1;
+
+    CanFrame() : extended(false), remote(false), sent(false) {}
 
     // The number of bytes in data that are meaningful
     uint8_t dataLength() const {
@@ -24,3 +35,5 @@ struct CanFrame {
         return dlc > 8 ? 8 : dlc;
     }
 };
+
+static_assert(sizeof(CanFrame) == 24, "The memory for the frames would grow");

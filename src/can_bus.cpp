@@ -122,6 +122,7 @@ void CanBus::clear() {
 void CanBus::setFilter(const IdFilter &filter) {
     std::lock_guard<std::mutex> guard(mutex_);
     filter_ = filter;
+    stats_.filterMode = filter.mode();
     stats_.filterSize = static_cast<uint8_t>(filter.size());
 }
 
@@ -257,7 +258,7 @@ void CanBus::record(CanFrame frame, bool sent) {
         return;
     }
 
-    frame.filtered = filter_.active();
+    frame.filterMode = filter_.mode();
     ring_.push(frame);
 }
 

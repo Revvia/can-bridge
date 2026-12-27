@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "can_frame.h"
+
 enum class BusState : uint8_t {
     Closed = 0,  // The CAN hardware did not start. Tries again every second.
     Running = 1,
@@ -28,12 +30,13 @@ struct Status {
     uint32_t lostInDriver = 0;
     uint32_t lostInStream = 0;
     uint64_t uptimeUs = 0;
-    // Ranges in the ID filter. 0 means that everything is recorded.
+    FilterMode filterMode = FilterMode::Everything;
+    // Ranges in the ID filter
     uint8_t filterSize = 0;
     uint32_t leftOut = 0;
 };
 
-// The README has the format. New fields only go to the end.
+// docs/protocol.md has the format. New fields only go to the end.
 constexpr uint8_t kStatusVersion = 1;
 constexpr size_t kStatusSize = 43;
 

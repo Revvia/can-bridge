@@ -102,8 +102,11 @@ void valid_commands() {
     TEST_ASSERT_FALSE(command.transmit);
     expectCommand(CommandResult::Ok, {7});
     TEST_ASSERT_TRUE(command.kind == CommandKind::RecordAll);
-    expectCommand(CommandResult::Ok, {8});
+    expectCommand(CommandResult::Ok, {8, 1});
     TEST_ASSERT_TRUE(command.kind == CommandKind::FilterBegin);
+    TEST_ASSERT_TRUE(command.allExceptListed);
+    expectCommand(CommandResult::Ok, {8, 0});
+    TEST_ASSERT_FALSE(command.allExceptListed);
     expectCommand(CommandResult::Ok,
                   {9, 1, 0x04, 0x03, 0x02, 0x01, 0xff, 0xff, 0xff, 0x1f});
     TEST_ASSERT_TRUE(command.range.extended);
@@ -120,7 +123,7 @@ void commands_need_their_exact_length() {
     expectCommand(CommandResult::BadLength, {});
 
     const std::vector<std::vector<uint8_t>> valid = {
-        {1}, {2, 250, 0}, {3, 0}, {4}, {5}, {6, 0, 0}, {7}, {8},
+        {1}, {2, 250, 0}, {3, 0}, {4}, {5}, {6, 0, 0}, {7}, {8, 0},
         {9, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {10, 1}};
 
     for (const auto &bytes : valid) {
@@ -149,6 +152,7 @@ void bad_commands_change_nothing() {
     expectCommand(CommandResult::BadValue, {6, 1, 61});
     expectCommand(CommandResult::BadValue, {6, 0, 1});
     expectCommand(CommandResult::BadValue, {6, 2, 1});
+    expectCommand(CommandResult::BadValue, {8, 2});
     // Too large, the wrong way around, and an unknown type of ID
     expectCommand(CommandResult::BadValue, {9, 0, 0, 0, 0, 0, 0, 8, 0, 0});
     expectCommand(CommandResult::BadValue, {9, 1, 0, 0, 0, 0, 0, 0, 0, 0x20});
@@ -319,94 +323,184 @@ void rate_proof_needs_clean_and_recent_frames() {
     TEST_ASSERT_FALSE(proof.valid(3 * kSecond));
 }
 
-void empty_filter_records_everything() {
-    IdFilter filter;
-    TEST_ASSERT_FALSE(filter.active());
+void filter_records_everything_unless_told_otherwise() {
+    const IdFilter filter;
+    TEST_ASSERT_TRUE(filter.mode() == FilterMode::Everything);
     TEST_ASSERT_TRUE(filter.records(frameWithId(0, false)));
+    TEST_ASSERT_TRUE(filter.records(frameWithId(kLargestStandardId, false)));
+    TEST_ASSERT_TRUE(filter.records(frameWithId(0, true)));
     TEST_ASSERT_TRUE(filter.records(frameWithId(kLargestExtendedId, true)));
 }
 
 void filter_compares_both_limits_and_the_type() {
-    IdFilter filter;
-    TEST_ASSERT_TRUE(filter.add({0x3fe, 0x3ff, false}));
-    TEST_ASSERT_TRUE(filter.active());
-    TEST_ASSERT_FALSE(filter.records(frameWithId(0x3fd, false)));
-    TEST_ASSERT_TRUE(filter.records(frameWithId(0x3fe, false)));
-    TEST_ASSERT_TRUE(filter.records(frameWithId(0x3ff, false)));
-    TEST_ASSERT_FALSE(filter.records(frameWithId(0x400, false)));
-    // The same number as an extended ID is another ID.
-    TEST_ASSERT_FALSE(filter.records(frameWithId(0x3ff, true)));
-    TEST_ASSERT_TRUE(filter.add({0x3ff, 0x3ff, true}));
-    TEST_ASSERT_TRUE(filter.records(frameWithId(0x3ff, true)));
-    TEST_ASSERT_FALSE(filter.records(frameWithId(0x3fe, true)));
+    for (const bool allExcept : {false, true}) {
+        IdFilter filter(allExcept);
+        const auto listed = [&](uint32_t id, bool extended) {
+            return filter.records(frameWithId(id, extended)) != allExcept;
+        };
+        TEST_ASSERT_TRUE(filter.add({0x3fd, 0x3ff, false}));
+        TEST_ASSERT_TRUE(filter.mode() == (allExcept
+                                               ? FilterMode::AllExceptListed
+                                               : FilterMode::OnlyListed));
+        TEST_ASSERT_FALSE(listed(0x3fc, false));
+        TEST_ASSERT_TRUE(listed(0x3fd, false));
+        TEST_ASSERT_TRUE(listed(0x3fe, false));
+        TEST_ASSERT_TRUE(listed(0x3ff, false));
+        TEST_ASSERT_FALSE(listed(0x400, false));
+        // The same number as an extended ID is another ID.
+        TEST_ASSERT_FALSE(listed(0x3fe, true));
+        // A single one, with a gap before it
+        TEST_ASSERT_TRUE(filter.add({0x3ff, 0x3ff, true}));
+        TEST_ASSERT_FALSE(listed(0x3fe, true));
+        TEST_ASSERT_TRUE(listed(0x3ff, true));
+        TEST_ASSERT_FALSE(listed(0x400, true));
+        TEST_ASSERT_TRUE(filter.add({0, 0, false}));
+        TEST_ASSERT_TRUE(listed(0, false));
+        TEST_ASSERT_FALSE(listed(1, false));
+        // Overlapping, and up to the last ID there is
+        TEST_ASSERT_TRUE(filter.add({0x3fe, kLargestStandardId, false}));
+        TEST_ASSERT_TRUE(listed(0x3fe, false));
+        TEST_ASSERT_TRUE(listed(0x400, false));
+        TEST_ASSERT_TRUE(listed(kLargestStandardId, false));
+        TEST_ASSERT_FALSE(listed(kLargestStandardId, true));
 
-    CanFrame remote = frameWithId(0x3ff, false);
-    remote.remote = true;
-    TEST_ASSERT_TRUE(filter.records(remote));
+        CanFrame remote = frameWithId(0x3fd, false);
+        remote.remote = true;
+        TEST_ASSERT_TRUE(filter.records(remote) != allExcept);
+    }
+}
+
+// The README has the commands for it.
+void example_with_two_ranges_to_leave_out() {
+    FilterDraft draft;
+    IdFilter filter;
+    expectCommand(CommandResult::Ok, {0x08, 0x01});
+    draft.begin(command.allExceptListed);
+    expectCommand(CommandResult::Ok, {0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x63,
+                                      0x00, 0x00, 0x00});
+    TEST_ASSERT_TRUE(draft.add(command.range));
+    expectCommand(CommandResult::Ok, {0x09, 0x00, 0x65, 0x00, 0x00, 0x00, 0xe7,
+                                      0x03, 0x00, 0x00});
+    TEST_ASSERT_TRUE(draft.add(command.range));
+    expectCommand(CommandResult::Ok, {0x0a, 0x02});
+    TEST_ASSERT_TRUE(draft.finish(command.count, filter));
+
+    for (uint32_t id = 0; id <= kLargestStandardId; id++) {
+        TEST_ASSERT_EQUAL(id == 100 || id > 999,
+                          filter.records(frameWithId(id, false)));
+        // Extended IDs aren't in the list, so all of them are recorded.
+        TEST_ASSERT_TRUE(filter.records(frameWithId(id, true)));
+    }
 }
 
 void filter_refuses_bad_ranges_and_too_many() {
-    IdFilter filter;
-    TEST_ASSERT_FALSE(filter.add({2, 1, false}));
-    TEST_ASSERT_FALSE(filter.add({0, 0x800, false}));
-    TEST_ASSERT_FALSE(filter.add({0, 0x20000000, true}));
-    TEST_ASSERT_FALSE(filter.active());
-    TEST_ASSERT_TRUE(filter.add({0x7ff, 0x7ff, false}));
-    TEST_ASSERT_TRUE(filter.add({0x1fffffff, 0x1fffffff, true}));
+    TEST_ASSERT_EQUAL(32, IdFilter::kCapacity);
 
-    for (size_t i = 2; i < IdFilter::kCapacity; i++) {
-        TEST_ASSERT_TRUE(filter.add({static_cast<uint32_t>(i),
-                                     static_cast<uint32_t>(i), false}));
+    for (const bool allExcept : {false, true}) {
+        IdFilter filter(allExcept);
+        TEST_ASSERT_FALSE(filter.add({2, 1, false}));
+        TEST_ASSERT_FALSE(filter.add({0, 0x800, false}));
+        TEST_ASSERT_FALSE(filter.add({0, 0x20000000, true}));
+        TEST_ASSERT_EQUAL(0, filter.size());
+        TEST_ASSERT_TRUE(filter.add({0x7ff, 0x7ff, false}));
+        TEST_ASSERT_TRUE(filter.add({0x1fffffff, 0x1fffffff, true}));
+
+        // Every other ID, so that each range matters
+        for (uint32_t i = 2; i < IdFilter::kCapacity; i++) {
+            TEST_ASSERT_TRUE(filter.add({2 * i, 2 * i, false}));
+        }
+
+        TEST_ASSERT_FALSE(filter.add({0x100, 0x100, false}));
+        TEST_ASSERT_EQUAL(IdFilter::kCapacity, filter.size());
+        TEST_ASSERT_EQUAL(allExcept, filter.records(frameWithId(0x100, false)));
+        TEST_ASSERT_EQUAL(!allExcept, filter.records(frameWithId(0x7ff, false)));
+        TEST_ASSERT_EQUAL(!allExcept,
+                          filter.records(frameWithId(0x1fffffff, true)));
+
+        for (uint32_t i = 2; i < IdFilter::kCapacity; i++) {
+            TEST_ASSERT_EQUAL(!allExcept,
+                              filter.records(frameWithId(2 * i, false)));
+            TEST_ASSERT_EQUAL(allExcept,
+                              filter.records(frameWithId(2 * i + 1, false)));
+        }
     }
-
-    TEST_ASSERT_FALSE(filter.add({0x100, 0x100, false}));
-    TEST_ASSERT_EQUAL(IdFilter::kCapacity, filter.size());
-    TEST_ASSERT_FALSE(filter.records(frameWithId(0x100, false)));
-    // The first and the last one still work.
-    TEST_ASSERT_TRUE(filter.records(frameWithId(0x7ff, false)));
-    TEST_ASSERT_TRUE(filter.records(frameWithId(IdFilter::kCapacity - 1, false)));
 }
 
 void filter_draft_is_all_or_nothing() {
-    IdFilter used;
+    for (const bool allExcept : {false, true}) {
+        IdFilter used(false);
+        used.add({1, 1, false});
+        FilterDraft draft;
+        // Not begun
+        TEST_ASSERT_FALSE(draft.add({2, 2, false}));
+        TEST_ASSERT_FALSE(draft.finish(0, used));
+        TEST_ASSERT_FALSE(draft.finish(1, used));
+        // One lost on the way, and a wrong range
+        draft.begin(allExcept);
+        TEST_ASSERT_TRUE(draft.add({2, 2, false}));
+        TEST_ASSERT_FALSE(draft.finish(2, used));
+        TEST_ASSERT_FALSE(draft.finish(1, used));
+        draft.begin(allExcept);
+        TEST_ASSERT_TRUE(draft.add({2, 2, false}));
+        TEST_ASSERT_FALSE(draft.finish(0, used));
+        // One more than the client knows of
+        draft.begin(allExcept);
+        draft.add({2, 2, false});
+        draft.add({3, 3, false});
+        TEST_ASSERT_FALSE(draft.finish(1, used));
+        draft.begin(allExcept);
+        TEST_ASSERT_TRUE(draft.add({2, 2, false}));
+        TEST_ASSERT_FALSE(draft.add({3, 2, false}));
+        TEST_ASSERT_FALSE(draft.finish(1, used));
+        draft.begin(allExcept);
+        TEST_ASSERT_TRUE(draft.add({2, 2, false}));
+        draft.cancel();
+        TEST_ASSERT_FALSE(draft.finish(1, used));
+
+        // A full list is fine, but one more cancels it.
+        for (const size_t count : {IdFilter::kCapacity + 1, IdFilter::kCapacity}) {
+            draft.begin(allExcept);
+
+            for (size_t i = 0; i < count; i++) {
+                TEST_ASSERT_EQUAL(i < IdFilter::kCapacity,
+                                  draft.add({5, 5, true}));
+            }
+
+            IdFilter full;
+            TEST_ASSERT_EQUAL(count == IdFilter::kCapacity,
+                              draft.finish(IdFilter::kCapacity, full));
+        }
+
+        // Nothing of all that had an effect.
+        TEST_ASSERT_TRUE(used.mode() == FilterMode::OnlyListed);
+        TEST_ASSERT_TRUE(used.records(frameWithId(1, false)));
+        TEST_ASSERT_FALSE(used.records(frameWithId(2, false)));
+
+        // Beginning again forgets the first range and the mode.
+        draft.begin(!allExcept);
+        draft.add({2, 2, false});
+        draft.begin(allExcept);
+        draft.add({3, 3, false});
+        TEST_ASSERT_TRUE(draft.finish(1, used));
+        TEST_ASSERT_EQUAL(1, used.size());
+        TEST_ASSERT_EQUAL(allExcept, used.records(frameWithId(2, false)));
+        TEST_ASSERT_EQUAL(!allExcept, used.records(frameWithId(3, false)));
+        // It is used up.
+        TEST_ASSERT_FALSE(draft.finish(1, used));
+    }
+}
+
+void only_a_list_of_exceptions_can_be_empty() {
+    IdFilter used(false);
     used.add({1, 1, false});
     FilterDraft draft;
-    // Not begun
-    TEST_ASSERT_FALSE(draft.add({2, 2, false}));
+    draft.begin(false);
     TEST_ASSERT_FALSE(draft.finish(0, used));
-    TEST_ASSERT_FALSE(draft.finish(1, used));
-    // Empty, one lost on the way, and a wrong range
-    draft.begin();
-    TEST_ASSERT_FALSE(draft.finish(0, used));
-    draft.begin();
-    TEST_ASSERT_TRUE(draft.add({2, 2, false}));
-    TEST_ASSERT_FALSE(draft.finish(2, used));
-    TEST_ASSERT_FALSE(draft.finish(1, used));
-    // One more than the client knows of
-    draft.begin();
-    draft.add({2, 2, false});
-    draft.add({3, 3, false});
-    TEST_ASSERT_FALSE(draft.finish(1, used));
-    draft.begin();
-    TEST_ASSERT_TRUE(draft.add({2, 2, false}));
-    TEST_ASSERT_FALSE(draft.add({3, 2, false}));
-    TEST_ASSERT_FALSE(draft.finish(1, used));
-    draft.begin();
-    TEST_ASSERT_TRUE(draft.add({2, 2, false}));
-    draft.cancel();
-    TEST_ASSERT_FALSE(draft.finish(1, used));
-    TEST_ASSERT_TRUE(used.records(frameWithId(1, false)));
-    TEST_ASSERT_FALSE(used.records(frameWithId(2, false)));
-
-    // Beginning again forgets the first range.
-    draft.begin();
-    draft.add({2, 2, false});
-    draft.begin();
-    draft.add({3, 3, false});
-    TEST_ASSERT_TRUE(draft.finish(1, used));
-    TEST_ASSERT_FALSE(used.records(frameWithId(1, false)));
-    TEST_ASSERT_FALSE(used.records(frameWithId(2, false)));
-    TEST_ASSERT_TRUE(used.records(frameWithId(3, false)));
+    TEST_ASSERT_TRUE(used.mode() == FilterMode::OnlyListed);
+    draft.begin(true);
+    TEST_ASSERT_TRUE(draft.finish(0, used));
+    TEST_ASSERT_TRUE(used.mode() == FilterMode::Everything);
+    TEST_ASSERT_TRUE(used.records(frameWithId(2, false)));
 }
 
 void pairing_needs_the_window() {
@@ -892,14 +986,15 @@ void status_has_the_documented_bytes() {
     status.lostInDriver = 6;
     status.lostInStream = 7;
     status.uptimeUs = 0x0102030405060708ULL;
-    status.filterSize = 2;
+    status.filterMode = FilterMode::OnlyListed;
+    status.filterSize = 1;
     status.leftOut = 0x0a0b;
     uint8_t out[kStatusSize];
     encodeStatus(status, out);
     const uint8_t expected[] = {1, 0x39, 1, 0, 250, 0, 1, 2, 3, 0,
                                 4, 3,    2, 1, 4,   0, 0, 0, 5, 0,
                                 0, 0,    6, 0, 0,   0, 7, 0, 0, 0,
-                                8, 7,    6, 5, 4,   3, 2, 1, 2, 0x0b,
+                                8, 7,    6, 5, 4,   3, 2, 1, 1, 0x0b,
                                 0x0a, 0, 0};
     TEST_ASSERT_EQUAL(sizeof(expected), kStatusSize);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, kStatusSize);
@@ -911,6 +1006,12 @@ void status_has_the_documented_bytes() {
     TEST_ASSERT_EQUAL_HEX8(0x06, out[1]);
     TEST_ASSERT_EQUAL_UINT8(0, out[38]);
     TEST_ASSERT_EQUAL_UINT8(1, out[3]);
+    status = Status();
+    status.filterMode = FilterMode::AllExceptListed;
+    status.filterSize = 32;
+    encodeStatus(status, out);
+    TEST_ASSERT_EQUAL_HEX8(0x60, out[1]);
+    TEST_ASSERT_EQUAL_UINT8(32, out[38]);
 }
 
 int main() {
@@ -928,10 +1029,12 @@ int main() {
     RUN_TEST(a_forgotten_mark_permits_only_exact_data);
     RUN_TEST(allowlist_mistakes_permit_nothing_extra);
     RUN_TEST(rate_proof_needs_clean_and_recent_frames);
-    RUN_TEST(empty_filter_records_everything);
+    RUN_TEST(filter_records_everything_unless_told_otherwise);
     RUN_TEST(filter_compares_both_limits_and_the_type);
+    RUN_TEST(example_with_two_ranges_to_leave_out);
     RUN_TEST(filter_refuses_bad_ranges_and_too_many);
     RUN_TEST(filter_draft_is_all_or_nothing);
+    RUN_TEST(only_a_list_of_exceptions_can_be_empty);
     RUN_TEST(pairing_needs_the_window);
     RUN_TEST(refused_clients_gain_no_time);
     RUN_TEST(one_new_bond_closes_the_window);

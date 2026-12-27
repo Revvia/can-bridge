@@ -114,7 +114,7 @@ CommandResult execute(const Command &command, uint32_t client) {
 
             return CommandResult::Ok;
         case CommandKind::FilterBegin:
-            filterDraft.begin();
+            filterDraft.begin(command.allExceptListed);
 
             return CommandResult::Ok;
         case CommandKind::FilterAdd:
@@ -202,6 +202,21 @@ bool hasRoomForLine() {
     return Serial.availableForWrite() >= static_cast<int>(kCandumpLineSize);
 }
 
+// Programs that read candump files skip lines that begin with #. None of them may be
+// longer than kCandumpLineSize.
+const char *filterRemark(FilterMode mode) {
+    switch (mode) {
+        case FilterMode::Everything:
+            return "# ID filter off: everything is recorded\n";
+        case FilterMode::OnlyListed:
+            return "# ID filter on: only the listed IDs are recorded\n";
+        case FilterMode::AllExceptListed:
+            return "# ID filter on: all except the listed IDs are recorded\n";
+    }
+
+    return "";
+}
+
 // Not yet seen on a device: the library must only use the numbers 0 and 1.
 void printConnection() {
     static uint16_t shown = PairingGuard::kNoLink;
@@ -222,21 +237,20 @@ void printConnection() {
 // never waits.
 void printFrames(const CanStats &stats) {
     static LossReport lossReport;
-    static bool filtered = false;
+    static FilterMode filterMode = FilterMode::Everything;
     const uint32_t lost = usbCursor.lost() + stats.lost;
 
     if (!Serial) {
         std::lock_guard<std::mutex> guard(can.mutex());
         usbCursor.skipToEnd();
         lossReport.reported(lost);
-        filtered = false;
+        filterMode = FilterMode::Everything;
         return;
     }
 
     const uint32_t newLost = lossReport.pending(lost);
 
     if (newLost > 0 && hasRoomForLine()) {
-        // Programs that read candump files skip lines like this.
         Serial.printf("# lost %lu frames\n",
                       static_cast<unsigned long>(newLost));
         lossReport.reported(lost);
@@ -255,16 +269,15 @@ void printFrames(const CanStats &stats) {
 
             frame = ring.at(usbCursor.position());
 
-            if (frame.filtered == filtered) {
+            if (frame.filterMode == filterMode) {
                 usbCursor.advance(1);
             }
         }
 
         // The frame itself comes in the next round.
-        if (frame.filtered != filtered) {
-            filtered = frame.filtered;
-            Serial.print(filtered ? "# ID filter on: not every frame is here\n"
-                                  : "# ID filter off\n");
+        if (frame.filterMode != filterMode) {
+            filterMode = frame.filterMode;
+            Serial.print(filterRemark(filterMode));
             continue;
         }
 
@@ -323,6 +336,7 @@ void publishStatus(const CanStats &stats, uint64_t nowUs) {
     status.lostInDriver = stats.lost;
     status.lostInStream = stream.lost();
     status.uptimeUs = nowUs;
+    status.filterMode = stats.filterMode;
     status.filterSize = stats.filterSize;
     status.leftOut = stats.leftOut;
     uint8_t out[kStatusSize];

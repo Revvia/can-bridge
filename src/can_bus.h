@@ -31,6 +31,7 @@ struct CanStats {
     uint32_t lost = 0;
     // Received, but the ID filter didn't want them
     uint32_t leftOut = 0;
+    FilterMode filterMode = FilterMode::Everything;
     uint8_t filterSize = 0;
     // Enough frames without an error just now. Needed for sending.
     bool rateProven = false;

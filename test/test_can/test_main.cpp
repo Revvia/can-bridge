@@ -75,7 +75,7 @@ void nothing_a_client_does_ends_the_silence() {
     }
 
     f.can.detectBitrate();
-    IdFilter filter;
+    IdFilter filter(false);
     filter.add({1, 2, false});
     f.can.setFilter(filter);
     f.can.clear();
@@ -181,7 +181,7 @@ void sends_only_through_the_gate_and_only_while_open() {
     f.can.allowSendingUntil(gate.openUntilUs());
     f.run(100000);
     // Recorded although the filter doesn't want it
-    IdFilter filter;
+    IdFilter filter(false);
     filter.add({1, 1, false});
     f.can.setFilter(filter);
     TEST_ASSERT_TRUE(f.can.send(frame, gate));
@@ -198,9 +198,9 @@ void filter_chooses_what_is_kept_without_touching_the_bus() {
     f.run(16000);
     const int installs = hardware.installs;
     const uint32_t before = f.ring.next();
-    TEST_ASSERT_FALSE(f.ring.at(before - 1).filtered);
+    TEST_ASSERT_TRUE(f.ring.at(before - 1).filterMode == FilterMode::Everything);
     const uint32_t received = f.can.stats().received;
-    IdFilter filter;
+    IdFilter filter(false);
     filter.add({0x104, 0x107, false});
     f.can.setFilter(filter);
     f.run(32000);
@@ -213,7 +213,7 @@ void filter_chooses_what_is_kept_without_touching_the_bus() {
     TEST_ASSERT_EQUAL(before + 8, f.ring.next());
 
     for (uint32_t i = before; i != f.ring.next(); i++) {
-        TEST_ASSERT_TRUE(f.ring.at(i).filtered);
+        TEST_ASSERT_TRUE(f.ring.at(i).filterMode == FilterMode::OnlyListed);
         TEST_ASSERT_TRUE(filter.records(f.ring.at(i)));
     }
 
@@ -224,7 +224,8 @@ void filter_chooses_what_is_kept_without_touching_the_bus() {
     TEST_ASSERT_EQUAL(24, stats.leftOut);
     TEST_ASSERT_EQUAL(0, stats.filterSize);
     TEST_ASSERT_EQUAL(before + 24, f.ring.next());
-    TEST_ASSERT_FALSE(f.ring.at(f.ring.next() - 1).filtered);
+    TEST_ASSERT_TRUE(f.ring.at(f.ring.next() - 1).filterMode ==
+                     FilterMode::Everything);
     f.can.clear();
     TEST_ASSERT_EQUAL(0, f.can.stats().leftOut);
 }
@@ -232,7 +233,7 @@ void filter_chooses_what_is_kept_without_touching_the_bus() {
 void finding_the_rate_ignores_the_filter() {
     Fixture f;
     hardware.busKbit = 500;
-    IdFilter filter;
+    IdFilter filter(false);
     filter.add({1, 1, false});
     f.can.setFilter(filter);
     f.can.detectBitrate();

@@ -18,11 +18,18 @@ import re
 import struct
 import sys
 
-VERSION = 0xC2
-# version, frames, first sequence number, lost, left out, time
-HEADER = struct.Struct("<BBIIIQ")
+VERSION = 0xC3
+# version, frames, first sequence number, lost, left out, filter, time
+HEADER = struct.Struct("<BBIIIBQ")
 STATUS_SIZE = 43
-FILTERED = 0x10
+# A date and a time that are joined to the front of a value
+LONGEST_CLOCK = 8
+# The same remarks as from the device over USB
+FILTERS = (
+    "# ID filter off: everything is recorded",
+    "# ID filter on: only the listed IDs are recorded",
+    "# ID filter on: all except the listed IDs are recorded",
+)
 HEX_RUN = re.compile(
     r"(?:(?<![0-9A-Za-z])|(?<=0x))[0-9A-Fa-f]{2}(?:[ :-]?[0-9A-Fa-f]{2})*"
 )
@@ -30,12 +37,20 @@ CLOCK = re.compile(r"\b\d\d:\d\d:\d\d(?:[.,]\d+)?")
 
 
 def parse_packet(data, at=0):
-    """Returns (sequence, lost, left_out, [(time, id, flags, data)]) and the end."""
+    """Returns the packet and where it ends.
+
+    The packet is (sequence, lost, left_out, filter, [(time, id, flags, data)]).
+    """
     try:
-        version, count, sequence, lost, left_out, time = HEADER.unpack_from(data, at)
+        version, count, sequence, lost, left_out, filtered, time = (
+            HEADER.unpack_from(data, at)
+        )
 
         if version != VERSION:
             raise ValueError(f"byte {at} doesn't begin a packet that this can read")
+
+        if filtered >= len(FILTERS):
+            raise ValueError(f"the packet at byte {at} has an unknown filter")
 
         at += HEADER.size
         frames = []
@@ -60,7 +75,7 @@ def parse_packet(data, at=0):
     except struct.error:
         raise ValueError("a packet is cut off") from None
 
-    return (sequence, lost, left_out, frames), at
+    return (sequence, lost, left_out, filtered, frames), at
 
 
 def find_packet(value):
@@ -79,6 +94,18 @@ def find_packet(value):
         at = value.find(VERSION, at + 1)
 
     return None
+
+
+def is_status(value):
+    """Tells whether the bytes of a line are a status. A time can be in front."""
+    clock, status = value[:-STATUS_SIZE], value[-STATUS_SIZE:]
+
+    return (
+        len(status) == STATUS_SIZE
+        and status[0] == 1
+        and len(clock) <= LONGEST_CLOCK
+        and VERSION not in clock
+    )
 
 
 def decode_text(recording):
@@ -120,7 +147,7 @@ class Reader:
 
         for line in text.splitlines():
             # Not a part of the value that looks like a time
-            clock = CLOCK.search(re.split("c2", line, maxsplit=1, flags=re.I)[0])
+            clock = CLOCK.search(re.split("c3", line, maxsplit=1, flags=re.I)[0])
 
             for run in HEX_RUN.findall(line):
                 value = bytes.fromhex(re.sub("[ :-]", "", run))
@@ -128,10 +155,9 @@ class Reader:
 
                 if packet is None:
                     # Shorter ones are answers, addresses and times.
-                    is_status = value[-STATUS_SIZE:][:1] == b"\x01"
-                    long_enough = len(value) >= HEADER.size
-                    self.damaged += long_enough and not is_status
-                    previous = None if long_enough else previous
+                    if len(value) >= HEADER.size and not is_status(value):
+                        self.damaged += 1
+                        previous = None
                 elif packet == previous:
                     self.repeated += 1
                 else:
@@ -149,14 +175,14 @@ class Converter:
         self.lost_before = 0
         self.left_out = 0
         self.recordings = 0
-        self.filtered = False
+        self.filtered = 0
         self._expected = None
         self._time = 0
         self._last_lost = 0
         self._last_left_out = 0
 
     def add(self, clock, packet):
-        sequence, lost, left_out, frames = packet
+        sequence, lost, left_out, filtered, frames = packet
 
         if not frames:
             return
@@ -171,7 +197,7 @@ class Converter:
             self.lost_before += lost
             self._last_lost = lost
             self._last_left_out = left_out
-            self.filtered = False
+            self.filtered = 0
 
             if self.recordings > 1:
                 print("# A new recording begins here")
@@ -194,15 +220,11 @@ class Converter:
         self._time = frames[-1][0]
         self.frames += len(frames)
 
-        for frame in frames:
-            if bool(frame[2] & FILTERED) != self.filtered:
-                self.filtered = not self.filtered
-                print(
-                    "# ID filter on: not every frame is here"
-                    if self.filtered
-                    else "# ID filter off"
-                )
+        if filtered != self.filtered:
+            self.filtered = filtered
+            print(FILTERS[filtered])
 
+        for frame in frames:
             print(candump(*frame))
 
 

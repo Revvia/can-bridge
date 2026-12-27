@@ -1,0 +1,150 @@
+# Bluetooth protocol
+
+For programs that talk to the adapter. The [README](../README.md) explains what it does.
+Bytes that are written like `C3` are hexadecimal; other numbers are decimal.
+
+The adapter advertises as "BLE Adapter" and has one service, which it doesn't advertise.
+One phone can be connected. All numbers have the lowest byte first.
+
+| | UUID | |
+| --- | --- | --- |
+| Service | `66672b05-00fb-4821-8b46-04de55caecf4` | |
+| Status | `a7cbf861-3ae6-41d6-9f03-8ccd1135b6b8` | read, notify |
+| Frames | `2ec34966-91c5-486c-bf1b-13dad0a9e9ac` | notify |
+| Command | `cfb37bcc-2fe4-41b6-89f0-cfcaa285dec1` | write, notify |
+
+Everything, also turning on notifications, needs an encrypted connection with a bond (LE
+Secure Connections, "Just Works").
+
+**Read the status first after connecting.** That makes the phone encrypt or pair. When
+the answer is empty, the adapter hasn't finished that yet: read again after a moment.
+
+In a web page with Web Bluetooth:
+
+```js
+const device = await navigator.bluetooth.requestDevice({
+    filters: [{ name: "BLE Adapter" }],
+    optionalServices: ["66672b05-00fb-4821-8b46-04de55caecf4"],
+});
+```
+
+Then connect, read the status, and only then turn on notifications and write. Chrome
+[leaves pairing to the system](https://chromium.googlesource.com/chromium/src/+/main/content/browser/bluetooth/README.md)
+on Android and macOS. On Windows and Linux it pairs by itself, and in its
+[source](https://chromium.googlesource.com/chromium/src/+/main/content/browser/bluetooth/web_bluetooth_service_impl.cc)
+a failed read starts pairing in more cases than a failed write. On Linux, Web Bluetooth
+is [not fully supported](https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md).
+None of this was tried with the adapter.
+
+## Commands
+
+Turn on notifications of the command characteristic for the answers. Write one
+command and wait for its answer before the next.
+
+| Bytes | Command |
+| --- | --- |
+| `01` | Version |
+| `02`, bit rate (2 bytes) | Bit rate in kbit/s: 125 (`02 7D 00`), 250 (`02 FA 00`), 500 (`02 F4 01`) or 1000 (`02 E8 03`). 0 (`02 00 00`) finds it, which takes up to 9 seconds and needs traffic. After a start it is 250. |
+| `03`, history (1 byte) | Start the frames. History 0 begins now, 1 begins with the oldest frame in memory. |
+| `04` | Stop the frames. Recording into memory continues. |
+| `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. |
+| `06`, mode (1 byte), seconds (1 byte) | Mode 0 with 0 seconds only listens. Mode 1 with 1 to 60 seconds asks to allow sending, which version 1 always refuses. |
+| `07` | Record all IDs. This also ends a filter that was only begun. |
+| `08`, mode (1 byte) | Begin a filter. Mode 0 records only the listed IDs, mode 1 records all except the listed IDs. |
+| `09`, type (1 byte), first ID (4 bytes), last ID (4 bytes) | Add a range to the filter that was begun, up to 32. Type 0 is standard, 1 is extended. Both IDs belong to the range. A single ID is a range with the same ID twice. |
+| `0A`, number of ranges (1 byte) | Use the filter that was begun. The number must be right, so that no range is missing. 0 is only possible in mode 1, and means that everything is recorded. |
+
+The answer is the first byte of the command with `80` added, then a result:
+
+| Result | |
+| --- | --- |
+| 0 | Ok |
+| 1 | Unknown command |
+| 2 | Wrong length |
+| 3 | Wrong value |
+| 4 | Busy, or the bit rate can't change while sending is allowed |
+| 5 | Nothing may be sent |
+| 6 | The button must be pressed first |
+| 7 | The bit rate isn't proven: too few frames without errors just now |
+| 8 | The filter wasn't begun, is full, has another number of ranges, or is an empty list of the only IDs to record. Begin again. |
+
+A command that isn't ok changes nothing, except that result 8 throws away the filter that
+was begun. The one in use stays. A filter that was begun is also gone after
+disconnecting; the one in use stays until the next start.
+
+The answer to a successful version command continues with the firmware version (3 bytes),
+the version of the status format (1), the version of the frame format (1), how many
+frames fit in the memory (2) and how many ranges fit in the filter (1):
+`81 00 01 00 00 01 C3 00 10 20` is version 1.0.0, status format 1, frame format `C3`, 4096
+frames and 32 ranges.
+
+### Which IDs a filter records
+
+One filter has one mode and up to 32 ranges, with any gaps and in any order. They can
+overlap. Standard and extended IDs are separate, also when their numbers are equal:
+
+| | In mode 0 | In mode 1 |
+| --- | --- | --- |
+| An ID in the list | recorded | left out |
+| An ID that isn't in the list | left out | recorded |
+| Extended IDs, when the list has only standard ones | all left out | **all recorded** |
+| Standard IDs, when the list has only extended ones | all left out | **all recorded** |
+
+To leave out all extended IDs in mode 1, add the range
+`09 01 00 00 00 00 FF FF FF 1F`. Frames that the adapter itself sent are always recorded.
+
+The change is complete between two frames: none is judged by a filter that is only partly
+there.
+
+## Status
+
+43 bytes, once per second and after each command. Newer versions may add fields at
+the end. Notifications need an MTU of at least 46, but it can always be read.
+
+| Offset | Size | |
+| --- | --- | --- |
+| 0 | 1 | Format, 1 |
+| 1 | 1 | Bits: `01` frames are started, `02` sending is allowed, `04` the MTU is too small for frames, `08` finding the bit rate, `10` checked that the hardware is in listen-only mode, `20` an ID filter is on, `40` it records all except the listed IDs |
+| 2 | 1 | Bus: 0 closed, 1 running, 2 bus-off |
+| 3 | 1 | Mode: 0 listen-only, 1 normal |
+| 4 | 2 | Bit rate in kbit/s |
+| 6 | 1 | Transmit error counter. Always 0 while only listening, because the hardware doesn't count then. |
+| 7 | 1 | Receive error counter, the same |
+| 8 | 2 | Times of bus-off |
+| 10 | 4 | Received frames, also those that the filter left out |
+| 14 | 4 | Sent frames |
+| 18 | 4 | Bus errors |
+| 22 | 4 | Frames lost before they were in memory |
+| 26 | 4 | Frames overwritten in memory before Bluetooth could send them |
+| 30 | 8 | Microseconds since the start |
+| 38 | 1 | Ranges in the ID filter, up to 32. 0 when everything is recorded |
+| 39 | 4 | Frames that the ID filter left out |
+
+## Frames
+
+Each notification has one packet with up to 255 frames. It needs an MTU of at least
+41. A frame waits at most about 50 ms for others.
+
+| Offset | Size | |
+| --- | --- | --- |
+| 0 | 1 | Format, `C3`. `C1` and `C2` were drafts. |
+| 1 | 1 | Number of frames |
+| 2 | 4 | Number of the first frame. All frames in memory are numbered in the order they were received. A gap between two packets means that this many are missing. Frames that the filter left out have no number. |
+| 6 | 4 | All frames lost so far, the sum of both kinds in the status |
+| 10 | 4 | All frames that the ID filter left out so far |
+| 14 | 1 | Filter in use when these frames were recorded: 0 none, 1 only the listed IDs, 2 all except the listed IDs. When it changes, a new packet begins. Another list with the same mode can't be seen here. |
+| 15 | 8 | Time of the first frame in microseconds since the start |
+| 23 | | The frames |
+
+Each frame:
+
+| Size | |
+| --- | --- |
+| 2 | Microseconds since the frame before it, 0 for the first |
+| 1 | Bits: `80` extended ID, `40` remote frame, `20` sent by this adapter, `10` not used yet, and the length code in the lowest 4 |
+| 2 or 4 | ID, 4 bytes when it is extended |
+| 0 to 8 | Data. A length code above 8 also means 8 bytes. A remote frame has none. |
+
+The time is when the frame was taken from the CAN driver, not when it was on the bus.
+Usually that is much less than a millisecond later, but after a busy moment several
+frames can have almost the same time. The order is always right.

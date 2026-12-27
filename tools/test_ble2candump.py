@@ -9,30 +9,32 @@ SCRIPT = Path(__file__).with_name("ble2candump.py")
 
 # The same bytes as in test/test_frames/test_main.cpp
 PACKET = bytes.fromhex(
-    "c20400000000070000000900000040420f0000000000"
+    "c3040000000007000000090000000240420f0000000000"
     "000001ff0301"
     "020182785634120102"
-    "010054ff07"
+    "010044ff07"
     "01002ffe030102030405060708"
 )
-FILTER_ON = "# ID filter on: not every frame is here\n"
+FILTER_OFF = "# ID filter off: everything is recorded\n"
+ONLY_LISTED = "# ID filter on: only the listed IDs are recorded\n"
+ALL_EXCEPT = "# ID filter on: all except the listed IDs are recorded\n"
 FRAMES = [
     "(0000000001.000000) can0 3FF#01\n",
     "(0000000001.000258) can0 12345678#0102\n",
     "(0000000001.000259) can0 7FF#R4\n",
     "(0000000001.000260) can0 3FE#0102030405060708_F\n",
 ]
-# The third one was received with a filter.
-LINES = "".join(FRAMES[:2] + [FILTER_ON, FRAMES[2], "# ID filter off\n", FRAMES[3]])
+LINES = ALL_EXCEPT + "".join(FRAMES)
 
 
-def packet(sequence, time=2000000, lost=7, left_out=9):
+def packet(sequence, time=2000000, lost=7, left_out=9, filtered=2):
     """One frame without data"""
     return (
-        b"\xc2\x01"
+        b"\xc3\x01"
         + sequence.to_bytes(4, "little")
         + lost.to_bytes(4, "little")
         + left_out.to_bytes(4, "little")
+        + bytes([filtered])
         + time.to_bytes(8, "little")
         + b"\0\0\0\x23\x01"
     )
@@ -96,8 +98,36 @@ class Ble2CandumpTest(unittest.TestCase):
         self.expect(PACKET.hex(" ").encode("utf-16"))
 
     def test_status_and_other_text(self):
-        status = ("01 " + "c2 " * 42).strip()
-        self.expect(f"{status}\n12:34:56 {status}\n{PACKET.hex(' ')}\nnothing 81 00\n")
+        status = ("01 " + "c3 " * 42).strip()
+        self.expect(
+            f"{status}\n12:34:56 {status}\n2026-12-26 12:34:56 {status}\n"
+            f"{PACKET.hex(' ')}\nnothing 81 00\n"
+        )
+
+    def test_cut_packet_is_not_a_status(self):
+        # In each one, the byte 43 from the end is 01, as in a status.
+        for size in (1, 8, 9, 200):
+            damaged = b"\xc3" + b"\2" * (size - 1) + b"\1" * 43
+            errors = self.expect(f"{damaged.hex()}\n{PACKET.hex()}\n", code=1)
+            self.assertIn("skipped 1 damaged", errors)
+
+        for value in (b"\2" * 9 + b"\1" * 43, b"\1" * 42):
+            self.expect(f"{value.hex()}\n{PACKET.hex()}\n", code=1)
+
+    def test_status_between_two_copies(self):
+        status = "01" + "00" * 42
+        errors = self.expect(f"{PACKET.hex()}\n{status}\n{PACKET.hex()}\n")
+        self.assertIn("Ignored 1 repeated", errors)
+
+    def test_filter_modes(self):
+        modes = (0, 1, 1, 2, 0)
+        packets = [packet(i, filtered=mode) for i, mode in enumerate(modes)]
+        line = "(0000000002.000000) can0 123#\n"
+        expected = (
+            line + ONLY_LISTED + line * 2 + ALL_EXCEPT + line + FILTER_OFF + line
+        )
+        self.expect(b"".join(packets), expected)
+        self.expect(packet(1, filtered=3), "", 1)
 
     def test_damaged_lines_are_skipped_and_reported(self):
         cut_off = PACKET.hex("-")[:-3]
@@ -127,10 +157,16 @@ class Ble2CandumpTest(unittest.TestCase):
         begins = "# A new recording begins here\n"
         # The sequence number or only the time goes back.
         self.expect(PACKET + PACKET, LINES + begins + LINES)
+        one = "(0000000002.000000) can0 123#\n"
+        self.expect(
+            packet(5) + packet(5, filtered=0), ALL_EXCEPT + one + begins + one
+        )
         errors = self.expect(
             packet(5) + packet(90, time=1000000),
-            "(0000000002.000000) can0 123#\n"
+            ALL_EXCEPT
+            + "(0000000002.000000) can0 123#\n"
             + begins
+            + ALL_EXCEPT
             + "(0000000001.000000) can0 123#\n",
         )
         self.assertIn("Missing between them: 0.", errors)
