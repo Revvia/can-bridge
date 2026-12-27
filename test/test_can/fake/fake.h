@@ -10,10 +10,24 @@
 #include <deque>
 #include <vector>
 
+struct twai_message_t {
+    bool extd;
+    bool rtr;
+    bool ss;
+    uint32_t identifier;
+    uint8_t data_length_code;
+    uint8_t data[8];
+};
+
 struct FakeHardware {
     uint64_t nowUs = 1000000;
-    // What the transceiver's input is connected to
+    // What the transceiver's input is connected to: the controller, or an ordinary
+    // pin with this level. After power-on it isn't an output and low.
     bool controllerDrivesBus = false;
+    int pinLevel = 0;
+    bool pinIsOutput = false;
+    // Whether it was connected to an ordinary pin that was low
+    bool pulledLow = false;
     // The installed driver
     bool installed = false;
     int installs = 0;
@@ -21,6 +35,8 @@ struct FakeHardware {
     int mode = -1;
     int kbit = 0;
     uint32_t errors = 0;
+    uint32_t missed = 0;
+    uint32_t overrun = 0;
     bool busOff = false;
     bool ignoresListenOnly = false;
     // The bus. Every frame takes a millisecond. At another bit rate there are
@@ -28,7 +44,9 @@ struct FakeHardware {
     int busKbit = 250;
     bool traffic = true;
     uint32_t nextId = 0x100;
-    std::vector<uint32_t> sent;
+    // Already in the driver's queue. They come first.
+    std::deque<twai_message_t> waiting;
+    std::vector<twai_message_t> sent;
     uint32_t alerts = 0;
 };
 
@@ -53,11 +71,20 @@ struct gpio_config_t {
     int mode;
     int pull_up_en;
 };
-inline void gpio_set_level(gpio_num_t, int) {}
-inline void gpio_config(gpio_config_t *) {}
+inline void gpio_set_level(gpio_num_t pin, int level) {
+    if (pin == GPIO_NUM_5) {
+        hardware.pinLevel = level;
+    }
+}
+inline void gpio_config(gpio_config_t *config) {
+    if (config->pin_bit_mask == 1ULL << GPIO_NUM_5) {
+        hardware.pinIsOutput = config->mode == GPIO_MODE_OUTPUT;
+    }
+}
 inline void esp_rom_gpio_connect_out_signal(gpio_num_t pin, int, bool, bool) {
     if (pin == GPIO_NUM_5) {
         hardware.controllerDrivesBus = false;
+        hardware.pulledLow = hardware.pulledLow || hardware.pinLevel == 0;
     }
 }
 
@@ -151,14 +178,6 @@ struct twai_general_config_t {
 constexpr uint32_t TWAI_ALERT_TX_SUCCESS = 2;
 constexpr uint32_t TWAI_ALERT_TX_FAILED = 0x400;
 enum { TWAI_STATE_STOPPED, TWAI_STATE_RUNNING, TWAI_STATE_BUS_OFF };
-struct twai_message_t {
-    bool extd;
-    bool rtr;
-    bool ss;
-    uint32_t identifier;
-    uint8_t data_length_code;
-    uint8_t data[8];
-};
 struct twai_status_info_t {
     int state;
     uint32_t rx_missed_count;
@@ -181,6 +200,8 @@ inline esp_err_t twai_driver_install(const twai_general_config_t *general,
     hardware.mode = general->mode;
     hardware.kbit = timing->kbit;
     hardware.errors = 0;
+    hardware.missed = 0;
+    hardware.overrun = 0;
     hardware.busOff = false;
     hardware.controllerDrivesBus = general->tx == GPIO_NUM_5;
 
@@ -194,7 +215,12 @@ inline esp_err_t twai_driver_uninstall() {
 inline esp_err_t twai_start() { return ESP_OK; }
 inline esp_err_t twai_stop() { return ESP_OK; }
 inline esp_err_t twai_receive(twai_message_t *message, TickType_t wait) {
-    // Without waiting, the queue is always empty here.
+    if (!hardware.waiting.empty()) {
+        *message = hardware.waiting.front();
+        hardware.waiting.pop_front();
+        return ESP_OK;
+    }
+
     if (wait == 0) {
         return ESP_FAIL;
     }
@@ -218,7 +244,7 @@ inline esp_err_t twai_receive(twai_message_t *message, TickType_t wait) {
     return ESP_OK;
 }
 inline esp_err_t twai_transmit(const twai_message_t *message, TickType_t) {
-    hardware.sent.push_back(message->identifier);
+    hardware.sent.push_back(*message);
     hardware.alerts |= TWAI_ALERT_TX_SUCCESS;
 
     return ESP_OK;
@@ -233,6 +259,10 @@ inline esp_err_t twai_get_status_info(twai_status_info_t *info) {
     *info = {};
     info->state = hardware.busOff ? TWAI_STATE_BUS_OFF : TWAI_STATE_RUNNING;
     info->bus_error_count = hardware.errors;
+    info->rx_missed_count = hardware.missed;
+    info->rx_overrun_count = hardware.overrun;
+    info->tx_error_counter = 3;
+    info->rx_error_counter = 128;
 
     return ESP_OK;
 }

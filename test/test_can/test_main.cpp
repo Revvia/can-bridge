@@ -8,7 +8,6 @@
 namespace {
 
 constexpr uint64_t kSecond = 1000000;
-constexpr AllowedFrame kAllowed[] = {{0x3ff, false, 0, {}, {}}};
 
 struct Fixture {
     CanFrame storage[64];
@@ -19,6 +18,7 @@ struct Fixture {
 
     Fixture() {
         hardware = FakeHardware();
+        CanBus::parkTransmitPin();
         can.begin();
     }
 
@@ -27,6 +27,9 @@ struct Fixture {
 
         while (hardware.nowUs < end) {
             can.step();
+            TEST_ASSERT_TRUE(hardware.controllerDrivesBus ||
+                             (hardware.pinIsOutput && hardware.pinLevel == 1));
+            TEST_ASSERT_FALSE(hardware.pulledLow);
             drove = drove || hardware.controllerDrivesBus ||
                     (hardware.installed &&
                      hardware.mode != TWAI_MODE_LISTEN_ONLY);
@@ -166,9 +169,19 @@ void bus_off_ends_sending() {
 
 void sends_only_through_the_gate_and_only_while_open() {
     Fixture f;
-    TransmitGate gate(kAllowed, 1);
+    // Every byte is marked as one that may differ, so that all of them can.
+    constexpr AllowedFrame allowed[] = {
+        {0x1ffffffe, true, 8, {}, {255, 255, 255, 255, 255, 255, 255, 255}}};
+    TransmitGate gate(allowed, 1);
     CanFrame frame;
-    frame.id = 0x3ff;
+    frame.id = 0x1ffffffe;
+    frame.extended = true;
+    frame.dlc = 8;
+
+    for (uint8_t i = 0; i < 8; i++) {
+        frame.data[i] = 0xf0 + i;
+    }
+
     f.run(kSecond);
     TEST_ASSERT_FALSE(f.can.send(frame, gate));
     gate.setClient(1);
@@ -188,9 +201,124 @@ void sends_only_through_the_gate_and_only_while_open() {
     f.run(5000);
     TEST_ASSERT_EQUAL(1, hardware.sent.size());
     TEST_ASSERT_EQUAL(1, f.can.stats().sent);
-    TEST_ASSERT_TRUE(f.ring.at(f.ring.next() - 1).sent);
-    frame.dlc = 1;
+    const twai_message_t &message = hardware.sent[0];
+    TEST_ASSERT_EQUAL_HEX32(0x1ffffffe, message.identifier);
+    TEST_ASSERT_TRUE(message.extd);
+    TEST_ASSERT_FALSE(message.rtr);
+    // It must not repeat it by itself.
+    TEST_ASSERT_TRUE(message.ss);
+    TEST_ASSERT_EQUAL(8, message.data_length_code);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(frame.data, message.data, 8);
+    const CanFrame &recorded = f.ring.at(f.ring.next() - 1);
+    TEST_ASSERT_TRUE(recorded.sent);
+    TEST_ASSERT_EQUAL_HEX32(0x1ffffffe, recorded.id);
+    TEST_ASSERT_TRUE(recorded.extended);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(frame.data, recorded.data, 8);
+    // Another one doesn't go out before the first one is done.
+    f.can.send(frame, gate);
+    f.can.send(frame, gate);
+    f.can.step();
+    TEST_ASSERT_EQUAL(2, hardware.sent.size());
+    frame.dlc = 7;
     TEST_ASSERT_FALSE(f.can.send(frame, gate));
+}
+
+void records_exactly_what_was_on_the_bus() {
+    Fixture f;
+    hardware.traffic = false;
+    f.run(20000);
+    const uint32_t first = f.ring.next();
+    const twai_message_t extended = {true, false, false, 0x12345678,
+                                     8,    {1, 2, 3, 4, 5, 6, 7, 8}};
+    // The hardware's buffer has old data, which isn't a part of these.
+    const twai_message_t remote = {false, true, false, 0x7ff, 4, {9, 9, 9, 9}};
+    const twai_message_t strange = {false, false, false, 1,
+                                    15,    {8, 7, 6, 5, 4, 3, 2, 1}};
+    const twai_message_t small = {false, false, false, 0, 1, {1, 2}};
+    hardware.waiting = {extended, remote, strange, small};
+    const uint64_t beforeUs = hardware.nowUs;
+    f.run(1000);
+    TEST_ASSERT_EQUAL(first + 4, f.ring.next());
+    TEST_ASSERT_EQUAL(4, f.can.stats().received);
+
+    const CanFrame *frame = &f.ring.at(first);
+    TEST_ASSERT_EQUAL_HEX32(0x12345678, frame->id);
+    TEST_ASSERT_TRUE(frame->extended);
+    TEST_ASSERT_FALSE(frame->remote);
+    TEST_ASSERT_FALSE(frame->sent);
+    TEST_ASSERT_EQUAL(8, frame->dlc);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(extended.data, frame->data, 8);
+    TEST_ASSERT_EQUAL_UINT64(beforeUs, frame->timeUs);
+    frame = &f.ring.at(first + 1);
+    const uint8_t nothing[8] = {};
+    TEST_ASSERT_EQUAL_HEX32(0x7ff, frame->id);
+    TEST_ASSERT_FALSE(frame->extended);
+    TEST_ASSERT_TRUE(frame->remote);
+    TEST_ASSERT_EQUAL(4, frame->dlc);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(nothing, frame->data, 8);
+    frame = &f.ring.at(first + 2);
+    TEST_ASSERT_EQUAL(15, frame->dlc);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(strange.data, frame->data, 8);
+    frame = &f.ring.at(first + 3);
+    TEST_ASSERT_EQUAL_HEX8(1, frame->data[0]);
+    TEST_ASSERT_EQUAL_HEX8(0, frame->data[1]);
+}
+
+void counts_every_loss_once() {
+    Fixture f;
+    f.run(10000);
+    hardware.missed = 2;
+    f.run(10000);
+    TEST_ASSERT_EQUAL(2, f.can.stats().lost);
+    hardware.missed = 5;
+    hardware.overrun = 1;
+    f.run(10000);
+    CanStats stats = f.can.stats();
+    TEST_ASSERT_EQUAL(6, stats.lost);
+    TEST_ASSERT_EQUAL(3, stats.txErrors);
+    TEST_ASSERT_EQUAL(128, stats.rxErrors);
+    // The driver begins again at 0. What was still in its queue is kept.
+    hardware.missed = 6;
+    hardware.waiting.push_back({false, false, false, 0x7fe, 0, {}});
+    const uint32_t received = stats.received;
+    f.can.setBitrate(500);
+    f.can.step();
+    stats = f.can.stats();
+    TEST_ASSERT_EQUAL(7, stats.lost);
+    TEST_ASSERT_EQUAL(received + 1, stats.received);
+    TEST_ASSERT_EQUAL_HEX32(0x7fe, f.ring.at(f.ring.next() - 1).id);
+    f.run(3000);
+    stats = f.can.stats();
+    const uint32_t errors = stats.busErrors;
+    TEST_ASSERT_GREATER_THAN(1, errors);
+    hardware.missed = 1;
+    f.run(1000);
+    stats = f.can.stats();
+    TEST_ASSERT_EQUAL(8, stats.lost);
+    TEST_ASSERT_EQUAL(errors + 1, stats.busErrors);
+    f.can.clear();
+    TEST_ASSERT_EQUAL(0, f.can.stats().lost);
+    f.run(2000);
+    TEST_ASSERT_EQUAL(0, f.can.stats().lost);
+}
+
+void filter_can_leave_out_what_is_listed() {
+    Fixture f;
+    IdFilter filter(true);
+    filter.add({0x100, 0x103, false});
+    filter.add({0x108, 0x108, false});
+    f.can.setFilter(filter);
+    f.run(16000);
+    CanStats stats = f.can.stats();
+    TEST_ASSERT_TRUE(stats.filterMode == FilterMode::AllExceptListed);
+    TEST_ASSERT_EQUAL(2, stats.filterSize);
+    TEST_ASSERT_EQUAL(stats.received, stats.leftOut + f.ring.next());
+    TEST_ASSERT_EQUAL(5, stats.leftOut);
+
+    for (uint32_t i = 0; i != f.ring.next(); i++) {
+        TEST_ASSERT_TRUE(f.ring.at(i).filterMode == FilterMode::AllExceptListed);
+        TEST_ASSERT_TRUE(filter.records(f.ring.at(i)));
+    }
 }
 
 void filter_chooses_what_is_kept_without_touching_the_bus() {
@@ -207,6 +335,7 @@ void filter_chooses_what_is_kept_without_touching_the_bus() {
     CanStats stats = f.can.stats();
     TEST_ASSERT_EQUAL(installs, hardware.installs);
     TEST_ASSERT_EQUAL(1, stats.filterSize);
+    TEST_ASSERT_TRUE(stats.filterMode == FilterMode::OnlyListed);
     TEST_ASSERT_EQUAL(received + 32, stats.received);
     TEST_ASSERT_EQUAL(24, stats.leftOut);
     TEST_ASSERT_EQUAL(0, stats.lost);
@@ -256,6 +385,9 @@ int main() {
     RUN_TEST(sending_ends_by_itself_and_at_once);
     RUN_TEST(bus_off_ends_sending);
     RUN_TEST(sends_only_through_the_gate_and_only_while_open);
+    RUN_TEST(records_exactly_what_was_on_the_bus);
+    RUN_TEST(counts_every_loss_once);
+    RUN_TEST(filter_can_leave_out_what_is_listed);
     RUN_TEST(filter_chooses_what_is_kept_without_touching_the_bus);
     RUN_TEST(finding_the_rate_ignores_the_filter);
     return UNITY_END();
