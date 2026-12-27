@@ -264,8 +264,6 @@ A watchdog restarts the adapter when it hangs. It then only listens, at 250 kbit
   - `candump`, `command`, `status`: the formats
   - `bitrate_detector`, `button.h`, `led_patterns`
   - `transmit_gate`: decides what may be sent
-  - `votol_bridge`: the place for translating between Votol's serial messages and CAN
-    frames. It is not used yet and translates nothing.
 - `src/can_bus`: the CAN driver and its task
 - `src/ble_link`: the Bluetooth service
 - `src/main.cpp`: connects everything

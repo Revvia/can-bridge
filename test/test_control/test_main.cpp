@@ -8,7 +8,6 @@
 #include "command.h"
 #include "status.h"
 #include "transmit_gate.h"
-#include "votol_bridge.h"
 
 namespace {
 
@@ -176,27 +175,6 @@ void only_allowed_frames_pass() {
     TEST_ASSERT_FALSE(gate.permits(frame, 2));
 }
 
-void bridge_recognizes_messages_but_maps_nothing() {
-    // The LDGET request from Metacyclopedia
-    uint8_t message[24] = {0xc9, 0x14, 0x02, 0x4c, 0x44, 0x47, 0x45, 0x54};
-    message[22] = 0x81;
-    message[23] = 0x0d;
-    CanFrame frames[VotolBridge::kMaxFrames];
-    size_t count = 9;
-    TEST_ASSERT_TRUE(VotolBridge::toFrames(message, 24, frames, count) ==
-                     VotolBridge::Result::NotMapped);
-    TEST_ASSERT_EQUAL(0, count);
-    TEST_ASSERT_TRUE(VotolBridge::toFrames(message, 23, frames, count) ==
-                     VotolBridge::Result::BadMessage);
-    message[5] ^= 1;
-    TEST_ASSERT_TRUE(VotolBridge::toFrames(message, 24, frames, count) ==
-                     VotolBridge::Result::BadMessage);
-    VotolBridge bridge;
-    uint8_t answer[24];
-    TEST_ASSERT_TRUE(bridge.fromFrame(frames[0], answer) ==
-                     VotolBridge::Result::NotMapped);
-}
-
 void detector_finds_the_rate() {
     using Action = BitrateDetector::Action;
     BitrateDetector detector;
@@ -295,7 +273,6 @@ int main() {
     RUN_TEST(gate_closes_by_itself);
     RUN_TEST(press_or_disarm_closes_the_gate);
     RUN_TEST(only_allowed_frames_pass);
-    RUN_TEST(bridge_recognizes_messages_but_maps_nothing);
     RUN_TEST(detector_finds_the_rate);
     RUN_TEST(detector_gives_up_and_goes_back);
     RUN_TEST(button_reports_a_press_once);
