@@ -21,9 +21,10 @@ The structure for sending exists but is turned off. How the controller's setting
 travel over the CAN bus has not been measured, so this can't read or change them.
 
 From unpacking to the first recording: [what you need](#what-you-need),
-[flashing](#flashing), [first start](#first-start), [wiring](#wiring),
-[recording](#recording). Do them in this order. The first start is before anything
-touches the vehicle.
+[flashing](#flashing), [first start](#first-start), the
+[tests at the desk](docs/bench-tests.md), [wiring](#wiring), [recording](#recording).
+Do them in this order. The first start and the tests are before anything touches the
+vehicle.
 
 ## The important warnings
 
@@ -139,7 +140,8 @@ wrong bit rate, or what happens while it is switched on. That needs one of these
 
 - **a second CAN device**: the two exchange frames at 250 kbit/s, and this adapter is
   set to 500 (`02 F4 01`). Their error counters must stay the same.
-- **an oscilloscope** on pin G5, where the adapter would send: it must stay high.
+- **an oscilloscope** on pin G5, where the adapter would send: it must stay high, except
+  for a short pulse [while it is switched on](#the-moment-of-switching-on).
 
 ## Wiring
 
