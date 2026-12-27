@@ -15,7 +15,7 @@ Version 1 only listens:
 - It records frames with their time, and streams them over Bluetooth and USB.
 - It counts everything that got lost.
 - It can find the bit rate by itself, also only by listening.
-- It can record only chosen CAN IDs.
+- It can record only chosen CAN IDs, or all except some.
 
 The structure for sending exists but is turned off. How the controller's settings
 travel over the CAN bus has not been measured, so this can't read or change them.
@@ -40,7 +40,8 @@ touches the vehicle.
 ## What you need
 
 - [M5Stack AtomS3-Lite](https://docs.m5stack.com/en/core/AtomS3%20Lite): ESP32-S3
-  with Bluetooth LE, a color LED and a button
+  with Bluetooth LE, a color LED and a button. The button is the large one on top. The
+  small one on the side is reset.
 - [M5Stack Atomic CAN Base](https://docs.m5stack.com/en/atom/Atomic%20CAN%20Base)
   (A103): isolated CAN transceiver CA-IS3050G, without a termination resistor. A
   working vehicle has its own termination, so don't add one there.
@@ -71,7 +72,7 @@ On Linux, uploading also needs PlatformIO's
 [udev rules](https://docs.platformio.org/en/latest/core/installation/udev-rules.html).
 
 ```sh
-pio test -e native                    # tests, no hardware needed
+pio test -e native -e nimble          # tests, no hardware needed
 python3 -m unittest discover tools    # tests of the converter
 pio run                               # build
 pio run -t upload                     # flash, adapter only connected to USB-C
@@ -79,24 +80,34 @@ pio run -t upload                     # flash, adapter only connected to USB-C
 
 If it isn't found, hold the reset button on the side until the green light inside
 comes on, about 2 seconds, and then release it. That is the download mode. Try again.
+If the LED stays dark after flashing, press reset briefly.
 
 ## First start
 
-At a desk, with the adapter only connected to the computer's USB-C, and nothing on the
-CAN terminal.
+Disconnect USB-C. Plug the AtomS3-Lite onto the pins of the CAN base, all the way. Without
+the base, the pin that receives is connected to nothing.
+
+Then at a desk, with the adapter only connected to the computer's USB-C, and nothing on
+the CAN terminal:
 
 1. After flashing, the LED **pulses slowly in blue**: it waits for a phone. When it
    shows a long red light with short gaps, the CAN hardware didn't start; stop here.
 2. On the phone, install an app that shows Bluetooth services, for example nRF Connect.
-3. **Hold the adapter's button for 3 seconds until the LED blinks in cyan** (blue-green),
-   once per second. Release it. You now have 60 seconds.
+3. **Hold the large button on top, not the small one on the side, for 3 seconds until the
+   LED blinks in cyan** (blue-green), once per second. Release it. You now have 60
+   seconds.
 4. In the app, connect to **"BLE Adapter"** and read the status characteristic (the
-   table with the long numbers is [below](#bluetooth-protocol)). The phone asks whether
-   to pair. Accept. There is no code.
+   table with the long numbers is in [the protocol](docs/protocol.md)). The phone asks
+   whether to pair. Accept. There is no code.
 5. The LED is **green for 2 seconds**: this phone is paired. Then it is steady blue:
    connected, and the bus is quiet. The pairing time is over now.
 6. Disconnect and connect again. It must become steady blue without the button. If it
    doesn't, read the status once more.
+   **Look at the first bytes of the status.** `01-10-01-00-FA-00-...` is good: the hardware
+   confirmed that it only listens (`10`), it is running, and the bit rate is 250 kbit/s
+   (`FA-00`). The second byte is `14` while the MTU is still small, which is also good. When
+   it is `00` or `04`, the adapter isn't confirmed to be silent: don't connect it to a
+   vehicle.
 7. Write `01` to the command characteristic with notifications turned on. The answer
    begins with `81 00`.
 8. Hold the button for 10 seconds, until the LED is **white**. All phones are forgotten.
@@ -134,14 +145,19 @@ Four things have to be connected:
 | 5 V | the adapter's 5 V |
 | Ground of the 5 V | the adapter's ground |
 
-The label of the base's terminal says H, L, X, G. Leave X empty.
-G is the ground of the base's isolated CAN side. It is also empty in the example below. If
-there are errors although the bit rate is right, try connecting it to the ground of the
-vehicle's CAN bus.
+The label of the base's terminal says H, L, X, G. **Leave X and G empty.** G is only for a
+cable's shield. It is not a ground: inside the base, it reaches the ground of the CAN side
+only through 1 megaohm.
 
 **Go by the letters H and L, not by the colors.** M5Stack's label has H on blue and L on
 green. In a USB cable, the *green* wire usually is data +, and it goes to H in the
 example below. So green doesn't go to green.
+
+### First check the 5 V
+
+Before anything is connected to the adapter: power only the vehicle's side, and measure at
+the bare wires. The 5 V wire must have about 5 V against ground, not the other way around,
+and not more than 5.5 V. Then switch off and unplug it.
 
 ### 5 V and ground
 
@@ -151,11 +167,12 @@ Either way, disconnect USB-C first.
   Insulate yellow and white, each by itself. Check the colors with the multimeter.
 - **Soldering**: the CAN base's
   [schematic](https://docs.m5stack.com/en/atom/Atomic%20CAN%20Base) has 5 V on pin 3
-  and ground on pin 4 of its 4-pin header (P2). They meet the pins **5V** and **G** of
-  the AtomS3-Lite, whose [pin map](https://docs.m5stack.com/en/core/AtomS3%20Lite) has
-  them at the end of the row, with G nearest to the Grove port. Solder the wires to
-  these two pins of the base's header, on the board. Pull on them carefully, and make
-  sure that the wires can't move.
+  and ground on pin 4 of its 4-pin header (P2). In M5Stack's photo, the board has a hole
+  beside each of these pins, marked **5V** and **GND**. Take the AtomS3-Lite off. First
+  check with the multimeter that each hole is connected to the pin beside it; that is only
+  how the photo looks. Solder the wires to the holes, **not to the pins**, because the
+  AtomS3-Lite plugs onto those. Nothing may stick up, so that it still sits flat. Pull on
+  the wires carefully, and make sure that they can't move.
 
 The 5 V go straight to the inside of the adapter through both ways, without a diode. That
 is why there must never be two supplies.
@@ -167,11 +184,6 @@ With nothing powered and nothing plugged in, with the multimeter:
 1. Each wire reaches the terminal or pin that you mean.
 2. No two of the four wires are connected to each other. Between H and L there can be a
    resistance of the CAN base, but not nearly 0.
-
-Then, with only the vehicle's side powered and the adapter still disconnected:
-
-3. The 5 V wire has about 5 V against ground, and not the other way around. Not more
-   than 5.5 V.
 
 ### Example: Sondors Metacycle
 
@@ -204,30 +216,37 @@ with nothing plugged in:
 The splitter's plug goes only into the motorcycle. Leave the red and the black wire of
 the blue cable insulated, as always.
 
+With the Votol software and the blue cable, these steps are good for a
+[recording](#recording): connect, read the settings, and let it show live values for a
+while.
+
 ### Other vehicles
 
-Find CAN H, CAN L and ground in the wiring diagram of your controller or vehicle, and
-check them. The bit rate must be checked, too: a start is always at 250 kbit/s, and the
-adapter can find 125, 250, 500 and 1000. If the vehicle has no 5 V, you need a converter
-to 5 V that is made for the battery's full voltage. A USB power bank
-should also work. Then connect the base's G to the vehicle's ground, so that both sides
-have a common ground. Neither was tried.
+**The battery of such a vehicle can have a voltage that kills**, above all when it is over
+60 V. Find CAN H, CAN L and ground in the wiring diagram of your controller or vehicle and
+not by trying, and switch the battery off before you touch any wire.
+
+The bit rate must be checked, too: a start is always at 250 kbit/s, and the adapter can
+find 125, 250, 500 and 1000. If the vehicle has no 5 V, you need a converter to 5 V that is
+made for the battery's full voltage. A USB power bank should also work. Neither was tried.
 
 ## Recording
 
 1. The vehicle is parked. Connect the adapter, then switch the vehicle on. Without
    power, the controller says nothing.
-2. The LED should have green in it. When it blinks red, the bit rate is wrong: use the
-   command `02 00 00` to find it. When it stays blue, nothing arrives: H and L may be
-   swapped, a wire is loose, or the bus is quiet.
-3. In nRF Connect, connect to "BLE Adapter". On Android, **request an MTU of 517**. With
+2. In nRF Connect, connect to "BLE Adapter". On Android, **request an MTU of 517**. With
    the smallest MTU, frames don't fit and nothing is sent.
-4. Turn on notifications of the command characteristic, the status and the frames.
-5. Look at the status: the bit rate must be right, and no filter should be on.
-6. Write `03 00` to the command characteristic. The LED flickers in green.
+3. Turn on notifications of the command characteristic, the status and the frames.
+4. The LED should flicker in green. When it blinks red, the bit rate is wrong: write
+   `02 00 00` to the command characteristic to find it. When it stays blue, nothing
+   arrives: H and L may be swapped, a wire is loose, or the bus is quiet.
+5. Look at the status: `01-10-01-00-FA-00-...` means that it only listens, is running at
+   250 kbit/s and has no filter. The second byte is `14` when the MTU is too small: repeat
+   step 2. Other bit rates are `7D-00` (125), `F4-01` (500) and `E8-03` (1000).
+6. Write `03 00` to the command characteristic. Frames begin to arrive, and the second byte
+   of the status becomes `11`.
 7. First record a minute while nothing else happens. Then do what you want to see, and
-   note the time of each step. For the Votol software with the blue cable: connect, read
-   the settings, and let it show live values for a while.
+   note the time of each step.
 8. Write `04` to stop. Save the log and convert it:
 
    ```sh
@@ -236,7 +255,7 @@ have a common ground. Neither was tried.
 
 `recording.log` has the format of `candump -l`, and `canplayer` can read it. Its lines
 with `#` are remarks: which time in the phone's log belongs to the first frame, where a
-new recording begins, and where a filter was on. For programs that don't like them,
+new recording begins, and which kind of filter was on. For programs that don't like them,
 remove them with `grep -v '^#'`. The times are seconds since the adapter was switched on.
 The converter also reports whether anything is missing or damaged.
 
@@ -268,17 +287,52 @@ The adapter's memory has the last 4096 frames. Stay connected while recording.
 When a fast bus is too much, record only what is interesting. For example, 2 of 10
 equally frequent IDs on the full 1 Mbit/s bus need only about 25 kB/s.
 
-The filter has up to 16 single IDs or ranges. After a start it is off. It is sent in
-steps, and nothing changes before the last one:
+There are two kinds of lists: record **only the listed IDs**, or record **all except the
+listed IDs**. One list is of one kind. It has up to 32 entries, and each is a single ID or a
+range. They can have gaps between them. After a start, there is no list and everything is
+recorded.
+
+The list is sent in steps, and nothing changes before the last one:
 
 | Write | |
 | --- | --- |
-| `08` | Begin a new filter |
-| `09 00 FE 03 00 00 FF 03 00 00` | Add the standard IDs 3FE to 3FF |
-| `09 01 34 12 00 00 34 12 00 00` | Add the extended ID 1234 |
+| `08 00` or `08 01` | Begin a list: `00` for only these, `01` for all except these |
+| `09`, type, first ID, last ID | Add an entry. Repeat this for each one. |
+| `0A`, how many entries | Use the list |
+
+The type is `00` for standard IDs (11 bits) and `01` for extended IDs (29 bits). Each ID
+has 4 bytes, the lowest first. For a single ID, write it twice.
+
+**Example: exclude 0-99 and 101-999.** These numbers are decimal. The commands need them in
+hexadecimal: 99 is `63`, 101 is `65` and 999 is `3E7`.
+
+| Write | |
+| --- | --- |
+| `08 01` | Record all except the following |
+| `09 00 00 00 00 00 63 00 00 00` | Standard IDs 0 to 99 |
+| `09 00 65 00 00 00 E7 03 00 00` | Standard IDs 101 to 999 |
 | `0A 02` | Use these 2 |
 
-`07` records everything again. Frames that are left out are counted, but not as lost.
+Now the standard IDs 100 and 1000 to 2047 are recorded, and **all extended IDs too**: a list
+of exceptions only leaves out what is in it. To record nothing but ID 100, use the other
+kind:
+
+| Write | |
+| --- | --- |
+| `08 00` | Record only the following |
+| `09 00 64 00 00 00 64 00 00 00` | Standard ID 100 |
+| `0A 01` | Use this one |
+
+**Decimal or hexadecimal?** Most CAN programs, and the recordings of this adapter, show IDs
+in hexadecimal. If that is where your numbers come from, 0-99 and 101-999 mean something
+else: 99 is then `99 00 00 00` and 101 is `01 01 00 00`. The largest standard ID is 7FF in
+hexadecimal, 2047 in decimal, so a standard range up to hexadecimal 999 is refused. Use 7FF
+as its end.
+
+`07` records everything again. Frames that are left out are counted, but not as lost. The
+status shows which kind of list is on and how many entries it has, and each recording shows
+the kind. Details are in [the protocol](docs/protocol.md#which-ids-a-filter-records).
+
 The filter only chooses what is kept in memory. The CAN hardware still receives
 everything: a filter in the hardware can't be changed without closing the bus, and it
 can't match several exact ranges. This filter has nothing to do with the list of frames
@@ -295,7 +349,7 @@ that may be sent.
 | Even blinking, once per second | Cyan | A new phone can pair, for up to 60 seconds. Also while the button is held long enough for that. |
 | Steady for 2 seconds | Green | A new phone was paired |
 | Steady for 4 seconds | White | All phones are forgotten |
-| 3 short blinks, then a pause | Red | Errors on the bus in the last 2 seconds |
+| 3 short blinks, then a pause | Red | Errors on the bus in the last 2 seconds. Right after holding the button for 10 seconds: forgetting the phones failed, so do it again. |
 | 1 second on, half a second off | Red | The CAN hardware doesn't start |
 | 2 short blinks, then a pause | Purple | Sending is allowed at the moment |
 | Long flash of 0.4 seconds | Orange | A frame was really sent |
@@ -312,14 +366,15 @@ bus.
 | --- | --- |
 | Short, under 1 second | For sending, in a later version |
 | 3 to 10 seconds, then release | One new phone can pair, for 60 seconds. Disconnects the phone that is connected. |
-| 10 seconds | Forgets all phones |
+| 10 seconds | Forgets all phones. White means that none is left. |
 
 ## Pairing
 
 There is no code. **Holding the button is what allows pairing.** Each time allows one new
-phone, and then the time is over. Up to 8 phones are remembered, and they reconnect
-without the button. Outside the pairing time, no phone is added, and none can take the
-place of a known one. Only a paired phone with an encrypted connection can read anything
+phone, and then the time is over, whatever failed before. Up to 8 phones are remembered,
+and they reconnect without the button. Outside the pairing time, no phone is added, and
+none can take the place of a known one. The exception is a pairing that began in time: it
+may finish up to 40 seconds later, so that there is time for the question on the phone. Only a paired phone with an encrypted connection can read anything
 or send commands. Others are disconnected after some seconds.
 
 What remains:
@@ -328,6 +383,9 @@ What remains:
   between the phone and the adapter.** They could then read and change everything that
   the phone can. The project accepts this risk, also for a later version that can send
   (decided on 2026-12-26). If you don't, pair where nobody else is near.
+- A device that pairs in this time can say that it is one of the known phones, and then
+  takes its place. It can't be told apart from the same phone pairing again. Yours then
+  can't connect anymore.
 - If a stranger's device pairs first, yours fails. Then hold the button for 10 seconds
   to forget all phones, and start again.
 - Anyone near can see that a device named "BLE Adapter" is there, and recognize it again
@@ -336,134 +394,9 @@ What remains:
 - A stranger can take the only connection for some seconds, again and again. This can
   lock you out as long as they are near, but they get nothing.
 - When a phone forgot the adapter, or the other way around, remove it on both sides and
-  pair again. When 8 phones are stored, forget them all to add another one.
-
-## Bluetooth protocol
-
-The adapter advertises as "BLE Adapter" and has one service, which it doesn't advertise.
-One phone can be connected. All numbers have the lowest byte first.
-
-| | UUID | |
-| --- | --- | --- |
-| Service | `66672b05-00fb-4821-8b46-04de55caecf4` | |
-| Status | `a7cbf861-3ae6-41d6-9f03-8ccd1135b6b8` | read, notify |
-| Frames | `2ec34966-91c5-486c-bf1b-13dad0a9e9ac` | notify |
-| Command | `cfb37bcc-2fe4-41b6-89f0-cfcaa285dec1` | write, notify |
-
-Everything, also turning on notifications, needs an encrypted connection with a bond (LE
-Secure Connections, "Just Works").
-
-**Read the status first after connecting.** That makes the phone encrypt or pair. When
-the answer is empty, the adapter hasn't finished that yet: read again after a moment.
-
-In a web page with Web Bluetooth:
-
-```js
-const device = await navigator.bluetooth.requestDevice({
-    filters: [{ name: "BLE Adapter" }],
-    optionalServices: ["66672b05-00fb-4821-8b46-04de55caecf4"],
-});
-```
-
-Then connect, read the status, and only then turn on notifications and write. Chrome
-[leaves pairing to the system](https://chromium.googlesource.com/chromium/src/+/main/content/browser/bluetooth/README.md)
-on Android and macOS. On Windows and Linux it pairs by itself, and in its
-[source](https://chromium.googlesource.com/chromium/src/+/main/content/browser/bluetooth/web_bluetooth_service_impl.cc)
-a failed read starts pairing in more cases than a failed write. On Linux, Web Bluetooth
-is [not fully supported](https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md).
-None of this was tried with the adapter.
-
-### Commands
-
-Turn on notifications of the command characteristic for the answers. Write one
-command and wait for its answer before the next.
-
-| Bytes | Command |
-| --- | --- |
-| `01` | Version |
-| `02`, bit rate (2 bytes) | Bit rate in kbit/s: 125 (`02 7D 00`), 250 (`02 FA 00`), 500 (`02 F4 01`) or 1000 (`02 E8 03`). 0 (`02 00 00`) finds it, which takes up to 9 seconds and needs traffic. After a start it is 250. |
-| `03`, history (1 byte) | Start the frames. History 0 begins now, 1 begins with the oldest frame in memory. |
-| `04` | Stop the frames. Recording into memory continues. |
-| `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. |
-| `06`, mode (1 byte), seconds (1 byte) | Mode 0 with 0 seconds only listens. Mode 1 with 1 to 60 seconds asks to allow sending, which version 1 always refuses. |
-| `07` | Record all IDs. This also ends a filter that was only begun. |
-| `08` | Begin a filter |
-| `09`, type (1 byte), first ID (4 bytes), last ID (4 bytes) | Add a range to the filter that was begun. Type 0 is standard, 1 is extended. Both IDs belong to the range. |
-| `0A`, number of ranges (1 byte) | Use the filter that was begun. The number must be right, so that no range is missing. |
-
-The answer is the first byte of the command with `80` added, then a result:
-
-| Result | |
-| --- | --- |
-| 0 | Ok |
-| 1 | Unknown command |
-| 2 | Wrong length |
-| 3 | Wrong value |
-| 4 | Busy, or the bit rate can't change while sending is allowed |
-| 5 | Nothing may be sent |
-| 6 | The button must be pressed first |
-| 7 | The bit rate isn't proven: too few frames without errors just now |
-| 8 | The filter wasn't begun, is full, or has another number of ranges. Begin again. |
-
-A command that isn't ok changes nothing, except that result 8 throws away the filter that
-was begun. The one in use stays. A filter that was begun is also gone after
-disconnecting; the one in use stays until the next start.
-
-The answer to a successful version command continues with the firmware version (3 bytes),
-the version of the status format (1), the version of the frame format (1), how many
-frames fit in the memory (2) and how many ranges fit in the filter (1).
-
-### Status
-
-43 bytes, once per second and after each command. Newer versions may add fields at
-the end. Notifications need an MTU of at least 46, but it can always be read.
-
-| Offset | Size | |
-| --- | --- | --- |
-| 0 | 1 | Format, 1 |
-| 1 | 1 | Bits: `01` frames are started, `02` sending is allowed, `04` the MTU is too small for frames, `08` finding the bit rate, `10` checked that the hardware is in listen-only mode, `20` an ID filter is on |
-| 2 | 1 | Bus: 0 closed, 1 running, 2 bus-off |
-| 3 | 1 | Mode: 0 listen-only, 1 normal |
-| 4 | 2 | Bit rate in kbit/s |
-| 6 | 1 | Transmit error counter. Always 0 while only listening, because the hardware doesn't count then. |
-| 7 | 1 | Receive error counter, the same |
-| 8 | 2 | Times of bus-off |
-| 10 | 4 | Received frames, also those that the filter left out |
-| 14 | 4 | Sent frames |
-| 18 | 4 | Bus errors |
-| 22 | 4 | Frames lost before they were in memory |
-| 26 | 4 | Frames overwritten in memory before Bluetooth could send them |
-| 30 | 8 | Microseconds since the start |
-| 38 | 1 | Ranges in the ID filter, 0 when everything is recorded |
-| 39 | 4 | Frames that the ID filter left out |
-
-### Frames
-
-Each notification has one packet with up to 255 frames. It needs an MTU of at least
-40. A frame waits at most about 50 ms for others.
-
-| Offset | Size | |
-| --- | --- | --- |
-| 0 | 1 | Format, `c2` |
-| 1 | 1 | Number of frames |
-| 2 | 4 | Number of the first frame. All frames in memory are numbered in the order they were received. A gap between two packets means that this many are missing. Frames that the filter left out have no number. |
-| 6 | 4 | All frames lost so far, the sum of both kinds in the status |
-| 10 | 4 | All frames that the ID filter left out so far |
-| 14 | 8 | Time of the first frame in microseconds since the start |
-| 22 | | The frames |
-
-Each frame:
-
-| Size | |
-| --- | --- |
-| 2 | Microseconds since the frame before it, 0 for the first |
-| 1 | Bits: `80` extended ID, `40` remote frame, `20` sent by this adapter, `10` an ID filter was on, and the length code in the lowest 4 |
-| 2 or 4 | ID, 4 bytes when it is extended |
-| 0 to 8 | Data. A length code above 8 also means 8 bytes. A remote frame has none. |
-
-The time is when the frame was taken from the CAN driver, not when it was on the bus.
-Usually that is much less than a millisecond later, but after a busy moment several
-frames can have almost the same time. The order is always right.
+  pair again. The adapter keeps the old bond until the new one is complete, but power that
+  fails in just that moment can lose it. Then pair once more.
+- When 8 phones are stored, none can pair, not even a known one again. Forget them all first.
 
 ## Safety
 
@@ -551,9 +484,14 @@ and G39 are not connected in the base.
   - `transmit_gate`: decides what may be sent
 - `src/can_bus`: the CAN driver and its task. `test/test_can` runs it with imitated
   hardware.
+- `src/pairing_guard`: puts the rules of `pairing` into the Bluetooth library.
+  `test/test_nimble` runs it together with the library's own code for connections, pairing
+  and stored bonds.
 - `src/ble_link`: the Bluetooth service
 - `src/main.cpp`: connects everything
 - `tools/ble2candump.py`: converts a saved Bluetooth recording
+- [docs/protocol.md](docs/protocol.md): everything about the Bluetooth service, for other
+  programs
 
 It uses the Arduino core because it has a CAN (TWAI) driver with error counters, works
 with NimBLE, which is much smaller than the other Bluetooth stack, and needs no large
@@ -566,6 +504,9 @@ Only the logic was tested, on a computer. These need the real parts:
 - Everything on the device: LED, button, Bluetooth, USB, watchdog, memory use
 - Pairing: with Android, and with Web Bluetooth in Chrome on each system. Also that it is
   really refused outside the pairing time, and that known phones reconnect.
+- That Bluetooth connections only get the numbers 0 and 1. The library has room for no
+  others. USB shows the number: `# Bluetooth connection 0`.
+- That another phone can connect again after every kind of lost connection
 - That the adapter is really silent, and what happens while it is switched on
 - How many frames per second Bluetooth can carry
 - That the log of nRF Connect can be converted. The tests use the format of a log in
