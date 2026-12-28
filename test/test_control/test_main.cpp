@@ -46,6 +46,15 @@ void expectPress(Button::Press expected, Button &button, bool down,
                       static_cast<int>(button.update(down, nowUs)));
 }
 
+void expectAnswer(std::vector<uint8_t> expected, uint8_t firstByte,
+                  CommandResult result, const Version &version) {
+    uint8_t out[kMaxAnswerSize];
+    ByteWriter writer(out);
+    encodeAnswer(firstByte, result, version, writer);
+    TEST_ASSERT_EQUAL(expected.size(), writer.size());
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected.data(), out, writer.size());
+}
+
 CanFrame frameWithId(uint32_t id, bool extended) {
     CanFrame frame;
     frame.id = id;
@@ -1021,21 +1030,20 @@ void status_has_the_documented_bytes() {
 }
 
 // The example in docs/protocol.md
-void version_has_the_documented_bytes() {
-    Version version = {{1, 0, 0}, 4096, kFindsBitrate | kSendsHistory};
-    uint8_t out[kVersionSize];
-    ByteWriter writer(out);
-    encodeVersion(version, writer);
-    const uint8_t expected[] = {1,    0,  0, 1, 0xc3, 0,
-                                0x10, 32, 3, 0, 0,    0};
-    TEST_ASSERT_EQUAL(sizeof(expected), writer.size());
-    TEST_ASSERT_EQUAL(kVersionSize, writer.size());
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, kVersionSize);
-    version = {{2, 3, 4}, 0x0506, 0x0708090a};
-    ByteWriter other(out);
-    encodeVersion(version, other);
-    const uint8_t changed[] = {2, 3, 4, 1, 0xc3, 6, 5, 32, 0x0a, 9, 8, 7};
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(changed, out, kVersionSize);
+void version_answer_has_the_documented_bytes() {
+    expectAnswer({0x81, 0, 1, 0, 0, 1, 0xc3, 0, 0x10, 32, 3, 0, 0, 0}, 0x01,
+                 CommandResult::Ok, {{1, 0, 0}, 4096, featuresOf(false)});
+    expectAnswer({0x81, 0, 2, 3, 4, 1, 0xc3, 6, 5, 32, 0x0a, 9, 8, 7}, 0x01,
+                 CommandResult::Ok, {{2, 3, 4}, 0x0506, 0x0708090a});
+}
+
+void other_answers_have_no_version() {
+    const Version version = {{1, 0, 0}, 4096, featuresOf(false)};
+    expectAnswer({0x81, 2}, 0x01, CommandResult::BadLength, version);
+    expectAnswer({0x83, 0}, 0x03, CommandResult::Ok, version);
+    expectAnswer({0x83, 3}, 0x03, CommandResult::BadValue, version);
+    // An empty command
+    expectAnswer({0x80, 1}, 0x00, CommandResult::UnknownCommand, version);
 }
 
 // Programs depend on these numbers, so they must never change.
@@ -1043,6 +1051,8 @@ void features_have_the_documented_bits() {
     TEST_ASSERT_EQUAL_HEX32(0x01, kFindsBitrate);
     TEST_ASSERT_EQUAL_HEX32(0x02, kSendsHistory);
     TEST_ASSERT_EQUAL_HEX32(0x04, kCanSend);
+    TEST_ASSERT_EQUAL_HEX32(0x03, featuresOf(false));
+    TEST_ASSERT_EQUAL_HEX32(0x07, featuresOf(true));
 }
 
 int main() {
@@ -1089,7 +1099,8 @@ int main() {
     RUN_TEST(button_tells_presses_apart);
     RUN_TEST(very_long_press_is_reported_while_held);
     RUN_TEST(status_has_the_documented_bytes);
-    RUN_TEST(version_has_the_documented_bytes);
+    RUN_TEST(version_answer_has_the_documented_bytes);
+    RUN_TEST(other_answers_have_no_version);
     RUN_TEST(features_have_the_documented_bits);
     return UNITY_END();
 }

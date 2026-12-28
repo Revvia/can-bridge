@@ -90,11 +90,14 @@ number with a bit for each:
 | 1 | `02` | can send the frames in its memory: command `03` with history 1 |
 | 2 | `04` | has firmware that can send on the CAN bus. Version 1 never has this. Whether sending is allowed now is in the status. |
 
+Without feature 0, the answer to `02 00 00` is result 3, and without feature 1 the answer to
+`03 01` is. Nothing changes then: the bit rate stays, and the frames don't start.
+
 There is no bit for the ID filter: an adapter without one says that 0 ranges fit.
 
 - Ignore bits that you don't know.
-- If the answer ends before the features, nothing is known about them. It doesn't mean
-  that the adapter has none.
+- If the answer ends before the features or has only 1 to 3 bytes of them, nothing is
+  known about them. It doesn't mean that the adapter has none.
 - Later versions only add at the end of this answer, so ignore what comes after the part
   that you know. A new feature gets a new bit. A bit never gets another meaning, also when
   its feature is gone.

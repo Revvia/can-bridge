@@ -38,8 +38,9 @@ static_assert(kAllowedFrames.empty(), "Version 1 must not send anything");
 constexpr Version kVersion = {
     {1, 0, 0},
     kRingCapacity,
-    kFindsBitrate | kSendsHistory | (kAllowedFrames.empty() ? 0u : kCanSend),
+    featuresOf(!kAllowedFrames.empty()),
 };
+static_assert(!(kVersion.features & kCanSend), "Version 1 can't send");
 
 CanFrame storage[kRingCapacity];
 FrameRing ring(storage, kRingCapacity);
@@ -162,16 +163,9 @@ bool handleCommand() {
         result = execute(command, raw.client);
     }
 
-    uint8_t answer[2 + kVersionSize];
-    static_assert(sizeof(answer) <= 20, "Must fit into the smallest MTU");
+    uint8_t answer[kMaxAnswerSize];
     ByteWriter writer(answer);
-    writer.u8((raw.length > 0 ? raw.data[0] : 0) | 0x80);
-    writer.u8(static_cast<uint8_t>(result));
-
-    if (result == CommandResult::Ok && command.kind == CommandKind::Version) {
-        encodeVersion(kVersion, writer);
-    }
-
+    encodeAnswer(raw.length > 0 ? raw.data[0] : 0, result, kVersion, writer);
     ble.answer(answer, writer.size());
 
     return true;
