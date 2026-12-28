@@ -74,9 +74,31 @@ disconnecting; the one in use stays until the next start.
 
 The answer to a successful version command continues with the firmware version (3 bytes),
 the version of the status format (1), the version of the frame format (1), how many
-frames fit in the memory (2) and how many ranges fit in the filter (1):
-`81 00 01 00 00 01 C3 00 10 20` is version 1.0.0, status format 1, frame format `C3`, 4096
-frames and 32 ranges.
+frames fit in the memory (2), how many ranges fit in the filter (1) and the features (4):
+`81 00 01 00 00 01 C3 00 10 20 03 00 00 00` is version 1.0.0, status format 1, frame format
+`C3`, 4096 frames, 32 ranges and the features 0 and 1.
+
+### Features
+
+**Ask for the features, and don't guess them from the firmware version.** Then a program
+also works with later versions and with adapters made by others. The features are one
+number with a bit for each:
+
+| Bit | Value | The adapter |
+| --- | --- | --- |
+| 0 | `01` | can find the bit rate: command `02` with 0 |
+| 1 | `02` | can send the frames in its memory: command `03` with history 1 |
+| 2 | `04` | has firmware that can send on the CAN bus. Version 1 never has this. Whether sending is allowed now is in the status. |
+
+There is no bit for the ID filter: an adapter without one says that 0 ranges fit.
+
+- Ignore bits that you don't know.
+- If the answer ends before the features, nothing is known about them. It doesn't mean
+  that the adapter has none.
+- Later versions only add at the end of this answer, so ignore what comes after the part
+  that you know. A new feature gets a new bit. A bit never gets another meaning, also when
+  its feature is gone.
+- The whole answer has to fit into 20 bytes, the most that the smallest MTU allows.
 
 ### Which IDs a filter records
 

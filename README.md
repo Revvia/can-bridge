@@ -520,7 +520,7 @@ and G39 are not connected in the base.
 
 - `lib/adapter_core`: everything that needs no hardware, with tests in `test`
   - `frame_ring.h`, `frame_stream`: the memory and the Bluetooth packets
-  - `candump`, `command`, `status`: the formats
+  - `candump`, `command`, `status`, `version`: the formats
   - `id_filter`: which IDs are recorded
   - `bitrate_detector`, `rate_proof.h`: finding the bit rate and being sure of it
   - `pairing`: who may pair and who may use the adapter

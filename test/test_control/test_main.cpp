@@ -12,6 +12,7 @@
 #include "rate_proof.h"
 #include "status.h"
 #include "transmit_gate.h"
+#include "version.h"
 
 namespace {
 
@@ -1019,6 +1020,31 @@ void status_has_the_documented_bytes() {
     TEST_ASSERT_EQUAL_UINT8(32, out[38]);
 }
 
+// The example in docs/protocol.md
+void version_has_the_documented_bytes() {
+    Version version = {{1, 0, 0}, 4096, kFindsBitrate | kSendsHistory};
+    uint8_t out[kVersionSize];
+    ByteWriter writer(out);
+    encodeVersion(version, writer);
+    const uint8_t expected[] = {1,    0,  0, 1, 0xc3, 0,
+                                0x10, 32, 3, 0, 0,    0};
+    TEST_ASSERT_EQUAL(sizeof(expected), writer.size());
+    TEST_ASSERT_EQUAL(kVersionSize, writer.size());
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, kVersionSize);
+    version = {{2, 3, 4}, 0x0506, 0x0708090a};
+    ByteWriter other(out);
+    encodeVersion(version, other);
+    const uint8_t changed[] = {2, 3, 4, 1, 0xc3, 6, 5, 32, 0x0a, 9, 8, 7};
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(changed, out, kVersionSize);
+}
+
+// Programs depend on these numbers, so they must never change.
+void features_have_the_documented_bits() {
+    TEST_ASSERT_EQUAL_HEX32(0x01, kFindsBitrate);
+    TEST_ASSERT_EQUAL_HEX32(0x02, kSendsHistory);
+    TEST_ASSERT_EQUAL_HEX32(0x04, kCanSend);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(valid_commands);
@@ -1063,5 +1089,7 @@ int main() {
     RUN_TEST(button_tells_presses_apart);
     RUN_TEST(very_long_press_is_reported_while_held);
     RUN_TEST(status_has_the_documented_bytes);
+    RUN_TEST(version_has_the_documented_bytes);
+    RUN_TEST(features_have_the_documented_bits);
     return UNITY_END();
 }

@@ -19,10 +19,10 @@
 #include "loss_report.h"
 #include "status.h"
 #include "transmit_gate.h"
+#include "version.h"
 
 namespace {
 
-constexpr uint8_t kVersion[] = {1, 0, 0};
 constexpr size_t kRingCapacity = 4096;
 constexpr uint64_t kStatusIntervalUs = 1000000;
 constexpr int kPacketsPerLoop = 3;
@@ -34,6 +34,12 @@ using Press = Button::Press;
 // changed by accident.
 constexpr std::array<AllowedFrame, 0> kAllowedFrames = {};
 static_assert(kAllowedFrames.empty(), "Version 1 must not send anything");
+
+constexpr Version kVersion = {
+    {1, 0, 0},
+    kRingCapacity,
+    kFindsBitrate | kSendsHistory | (kAllowedFrames.empty() ? 0u : kCanSend),
+};
 
 CanFrame storage[kRingCapacity];
 FrameRing ring(storage, kRingCapacity);
@@ -156,20 +162,14 @@ bool handleCommand() {
         result = execute(command, raw.client);
     }
 
-    uint8_t answer[10];
+    uint8_t answer[2 + kVersionSize];
+    static_assert(sizeof(answer) <= 20, "Must fit into the smallest MTU");
     ByteWriter writer(answer);
     writer.u8((raw.length > 0 ? raw.data[0] : 0) | 0x80);
     writer.u8(static_cast<uint8_t>(result));
 
     if (result == CommandResult::Ok && command.kind == CommandKind::Version) {
-        for (const uint8_t part : kVersion) {
-            writer.u8(part);
-        }
-
-        writer.u8(kStatusVersion);
-        writer.u8(FrameStream::kFormatVersion);
-        writer.u16(kRingCapacity);
-        writer.u8(IdFilter::kCapacity);
+        encodeVersion(kVersion, writer);
     }
 
     ble.answer(answer, writer.size());

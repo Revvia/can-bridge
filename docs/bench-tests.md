@@ -8,7 +8,7 @@ Do these in order after [flashing](../README.md). None of them has been done yet
 4. **Pair:** hold the large button on top for 3 seconds until the light is cyan, then release it. Connect to "BLE Adapter", read the status and accept. The light is green for 2 seconds, then steady blue.
 5. **Read the status.** It starts with `01-10-01-00-FA-00`. `14` as the second byte is also fine. With `00` or `04`, don't connect the adapter to a vehicle.
 6. **Watch USB** (`pio device monitor`) while connecting. It says `# Bluetooth connection 0` or `1`. With 2 or more, stop: the library has no room for that.
-7. **Ask for the version:** turn on notifications of the command characteristic and write `01`. The answer begins with `81 00`.
+7. **Ask for the version:** turn on notifications of the command characteristic and write `01`. The answer is `81 00 01 00 00 01 C3 00 10 20 03 00 00 00`. The first of the last four bytes has the features: with `04` added, this firmware could send, so stop. A later version can have other numbers, see [the protocol](protocol.md#features).
 8. **Reconnect,** then restart the adapter and reconnect again. The light is steady blue both times, without the button. If it isn't, read the status once more: some phones only encrypt the connection then.
 9. **Connect and cancel quickly,** about 50 times, also while walking out of range. The slow blue pulse always comes back, and the phone can connect again.
 10. **Pair the same phone again:** remove the adapter on the phone, then hold the button for 3 seconds. Green for 2 seconds, and no restart.
