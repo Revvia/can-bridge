@@ -35,6 +35,7 @@ Metacycle is the vehicle that it was made with. Recording worked there with vers
 - [M5Stack Atomic CAN Base](https://docs.m5stack.com/en/atom/Atomic%20CAN%20Base) (A103), the
   part that connects to the CAN bus
 - a USB-C cable that carries data, for installing. Many cheap cables only charge.
+- for the check at a desk: a USB CAN adapter and two resistors of 120 ohms
 - two wires to the CAN bus, and 5 V through USB-C
 - a small screwdriver
 
@@ -70,7 +71,7 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 - **Don't add a termination resistor.** A working vehicle has its own two. Only a bus that you
   build on a desk needs them: 120 ohms at each end.
 - **Ground:** the CAN side of the base is isolated, and G is only for a cable's shield.
-- **Leave the Grove port empty,** the white socket on the side. Its 5 V are connected with the
+- **Leave the Grove port empty,** the small socket for M5Stack's own cables. Its 5 V are connected with the
   ones of USB-C.
 - A converter from the vehicle's battery to 5 V must be made for the battery's full voltage.
 - Keep the two wires short, and insulate every open place. Check with a multimeter that they

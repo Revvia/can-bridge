@@ -13,7 +13,7 @@ detail was checked. The others have not been done yet, and none with version 2.
 
 1. **[Install](building.md)** with only USB-C connected, with a normal, uncut cable. It says `Hash of data verified`.
 2. **Unplug, put the AtomS3-Lite on the CAN base, connect USB-C again.** Leave the CAN terminal empty. The light pulses slowly in blue. Long red with short gaps means that the CAN hardware didn't start.
-3. **Connect without pressing the button and read the status.** If a phone was paired before, for example in "First start", first hold the button for 10 seconds until the light is white, and remove "Revvia CAN Bridge" in the phone's Bluetooth settings. Then connect. Pairing is refused, and the phone is disconnected after some seconds.
+3. **Connect without pressing the button and read the status.** If a phone was paired before, first hold the button for 10 seconds until the light is white, and remove "Revvia CAN Bridge" in the phone's Bluetooth settings. Then connect. Pairing is refused, and the phone is disconnected after some seconds.
 4. **Pair:** hold the large button on top for 3 seconds until the light is cyan, then release it. Connect to "Revvia CAN Bridge", read the status and accept. The light is green for 2 seconds, then steady blue.
 5. **Read the status.** It starts with `01-10-01-00-FA-00`. `14` as the second byte is also fine. With `00` or `04`, don't connect the adapter to a vehicle.
 6. **Watch USB** (`pio device monitor`) while connecting. It says `# Bluetooth connection 0` or `1`. With 2 or more, stop: the library has no room for that.

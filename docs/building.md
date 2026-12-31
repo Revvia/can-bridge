@@ -74,8 +74,7 @@ On Linux, installing also needs PlatformIO's
    `Hash of data verified` and the command has ended. A `SyntaxWarning` at the beginning is
    harmless.
 8. **Unplug USB-C. You have to do this:** the new program doesn't start by itself, and the
-   LED can stay dark until then. To see it start right away, press the small button on the
-   side once, briefly.
+   LED can stay dark until then.
 9. Put the AtomS3-Lite onto the pins of the CAN base, all the way, and plug USB-C in again.
    Leave the CAN terminal empty.
 10. **It worked** when the LED pulses slowly in blue.

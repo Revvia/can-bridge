@@ -74,7 +74,7 @@ others, and that is right.
 
 It needs a small bus on the desk: H to H,
 L to L, and about 60 ohms between H and L (two resistors of 120 ohms). Only these two
-devices may be on it. This adapter gets its power from the computer, with the whole cable.
+devices may be on it. This adapter gets its power from the computer, with a normal, uncut cable.
 
 **With only one USB CAN adapter** you can check that this adapter doesn't acknowledge. A
 sender repeats a frame until somebody acknowledges it, and this adapter counts what it
