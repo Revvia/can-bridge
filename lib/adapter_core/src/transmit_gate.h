@@ -24,13 +24,17 @@ public:
     CommandResult allowWriting(uint32_t client, uint8_t seconds, bool rateProven,
                                uint64_t nowUs);
     void close();
+    // Too many errors on the bus. A program that just asks again would disturb the bus
+    // without an end, so this client can't open it anymore.
+    void busFailed();
 
     // Whether something may be sent at all
     bool mayRead() const { return reading_; }
     bool mayWrite(uint64_t nowUs) const { return nowUs < writeUntilUs_; }
     // Writing may begin until then.
     uint64_t writeUntilUs() const { return writeUntilUs_; }
-    // For a command of this client to the controller: Ok or NotAllowed
+    // For a command of this client to the controller: Ok, NotAllowed
+    // or BusFailed
     CommandResult check(CommandKind kind, uint32_t client, uint64_t nowUs) const;
     // Rounded up, 0 when writing isn't allowed
     uint8_t secondsToWrite(uint64_t nowUs) const;
@@ -39,6 +43,7 @@ private:
     CommandResult open(uint32_t client, bool rateProven);
 
     uint32_t client_ = 0;
+    bool failed_ = false;
     bool reading_ = false;
     uint64_t writeUntilUs_ = 0;
 };

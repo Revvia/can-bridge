@@ -459,7 +459,8 @@ void loop() {
     // CanBus stopped sending by itself then.
     if (stats.busOffTotal != busOffTotal) {
         busOffTotal = stats.busOffTotal;
-        closeGate();
+        gate.busFailed();
+        applyGate();
     }
 
     sendFrames();

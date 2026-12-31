@@ -276,6 +276,25 @@ void close_ends_everything() {
     TEST_ASSERT_FALSE(gate.mayRead());
 }
 
+void bus_failure_stays_until_the_next_client() {
+    TransmitGate gate = gateWithClient();
+    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 1));
+    gate.busFailed();
+    TEST_ASSERT_FALSE(gate.mayWrite(2));
+    TEST_ASSERT_FALSE(gate.mayRead());
+    expectAllowed(CommandResult::BusFailed, gate.allowReading(kClient, true));
+    expectAllowed(CommandResult::BusFailed, gate.allowWriting(kClient, 1, true, 2));
+    expectAllowed(CommandResult::BusFailed,
+                  gate.check(CommandKind::ReadLive, kClient, 2));
+    gate.close();
+    gate.setClient(kClient);
+    expectAllowed(CommandResult::BusFailed, gate.allowReading(kClient, true));
+    TEST_ASSERT_FALSE(gate.mayRead());
+    gate.setClient(0);
+    gate.setClient(kClient + 1);
+    expectAllowed(CommandResult::Ok, gate.allowReading(kClient + 1, true));
+}
+
 void only_the_connected_client_can_open_the_gate() {
     TransmitGate gate;
     // Nobody trusted is connected.
@@ -1063,6 +1082,7 @@ int main() {
     RUN_TEST(commands_need_the_right_permission);
     RUN_TEST(writing_ends_by_itself);
     RUN_TEST(close_ends_everything);
+    RUN_TEST(bus_failure_stays_until_the_next_client);
     RUN_TEST(only_the_connected_client_can_open_the_gate);
     RUN_TEST(gate_needs_a_proven_bit_rate);
     RUN_TEST(rate_proof_needs_clean_and_recent_frames);

@@ -74,8 +74,8 @@ On Linux, installing also needs PlatformIO's
    `Hash of data verified` and the command has ended. A `SyntaxWarning` at the beginning is
    harmless.
 8. Unplug USB-C. The new program doesn't start by itself, and the LED can stay dark until
-   then. If the board is on the CAN base already, pressing the small button on the side
-   briefly is enough.
+   then. If the board is on the CAN base already, you can press the small button on the side
+   briefly instead, and go on with step 10.
 9. Put the AtomS3-Lite onto the pins of the CAN base, all the way, and plug USB-C in again.
    Leave the CAN terminal empty.
 10. **It worked** when the LED pulses slowly in blue.
@@ -90,15 +90,16 @@ may be connected. Other USB devices can't be chosen by mistake.
 
 ## Installing again
 
-Repeat the steps from step 3. **The adapter then forgets all paired phones and computers,
-but they still remember the adapter, and connecting fails.** So on each of them:
+Repeat the steps from step 3. **The command for Linux in step 7 makes the adapter forget all
+paired phones and computers, but they still remember the adapter, and connecting fails.** So
+on each of them:
 
 1. Open the Bluetooth settings, and remove or forget "Revvia CAN Bridge".
 2. [Pair again](../README.md#use-it): hold the large button for 3 seconds until the light
    blinks in cyan, release it, and connect within 60 seconds.
 
-To keep them paired, use `pio run -t upload` in step 7. It builds and installs, and ends with
-`SUCCESS`. It replaces only the program, not the place with the pairings.
+To keep them paired, use `pio run -t upload` in step 7 on Linux too. It builds and installs,
+and ends with `SUCCESS`. It doesn't touch the place with the pairings.
 
 ## First start
 

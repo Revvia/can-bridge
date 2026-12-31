@@ -78,6 +78,7 @@ The answer is the first byte of the command with `80` added, then a result:
 | 13 | Another adapter talks to the controller. Only one can do that at a time. After a write, see [below](#commands-for-a-votol-controller). |
 | 14 | The message didn't get onto the bus completely, so the controller did nothing. Or its permission ended before it began. After a write, see [below](#commands-for-a-votol-controller). |
 | 15 | The MTU is too small for the settings |
+| 16 | Too many errors on the bus (bus-off). Nothing is sent anymore until Bluetooth disconnects. |
 
 A command that isn't ok changes nothing, with two exceptions: after result 9, the
 controller may have done it, and result 8 throws away the filter that was begun. The one
@@ -99,15 +100,17 @@ these first:
   disconnects.
 - `06 01 3C` for writing and restarting too, for 60 seconds. Reading stays allowed after that.
 
-The adapter must have heard the bus just now. Otherwise the answer is result 7, for example
-while the vehicle is off. Asking again every second is fine.
+The first one after connecting needs a bus that the adapter hears just now. Otherwise the
+answer is result 7, for example while the vehicle is off. Asking again every second is fine.
+**After too many errors on the bus** (bus-off), the answer to all of this is result 16 until
+Bluetooth disconnects. Tell the user to check the plugs.
 
 Write `06 02 00` again as soon as you are done with writing. It ends only that. Byte 43 of
 [the status](#status) says whether writing is still allowed.
 
 A write or a restart must begin in this time. The end of the time and `06 02 00` don't stop
-one that has begun. `06 00 00`, a lost connection, too many errors on the bus (bus-off), and
-holding the button for 3 seconds do. All of these also end the permission to read. A write
+one that has begun. `06 00 00`, a lost connection, bus-off, and holding the button for
+3 seconds do. All of these also end the permission to read. A write
 that was stopped stores nothing.
 
 While something is allowed, the adapter takes part in the bus: it also confirms the

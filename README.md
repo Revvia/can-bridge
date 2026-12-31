@@ -84,10 +84,11 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 ## Use it
 
 1. **Turn the vehicle on.** Without power, the controller says nothing.
-2. **Pair, only the first time:** hold the large button on top for 3 seconds until the light
-   blinks in cyan (blue-green), and release it. You have 60 seconds to connect. If this
-   phone or computer was paired before, remove "Revvia CAN Bridge" in its Bluetooth settings
-   first. [After installing again](docs/building.md#installing-again), that is necessary.
+2. **Pair, only the first time.** If "Revvia CAN Bridge" is already in the Bluetooth settings
+   of this phone or computer, remove it there first. That is necessary
+   [after installing again](docs/building.md#installing-again). Then hold the large button on top
+   for 3 seconds until the light blinks in cyan (blue-green), and release it. You have 60
+   seconds to connect.
 3. **Connect in Revvia:** "Bluetooth CAN Adapter" on the Capture page for recording, or
    "Bluetooth Adapter" for the settings. Choose "Revvia CAN Bridge".
 

@@ -59,6 +59,8 @@ enum class CommandResult : uint8_t {
     OtherAdapter = 13,
     NotSent = 14,
     MtuTooSmall = 15,
+    // Too many errors on the bus. Nothing is sent anymore on this connection.
+    BusFailed = 16,
 };
 
 // What SetMode allows

@@ -54,13 +54,17 @@ remote control, no storing of a calibration and no firmware update. It needs all
   between them, the last one less than a second ago
 - for writing, that this phone read the settings before
 
-It ends when Bluetooth disconnects or another phone connects, and after too many errors on
-the bus (bus-off). Holding the button for 3 seconds ends it too. Then the adapter only
-listens again. The task for the CAN bus also checks the bit rate
-and the time by itself.
+It ends when Bluetooth disconnects or another phone connects. After too many errors on the bus
+(bus-off), nothing is sent anymore until Bluetooth disconnects. The task for the CAN bus also
+checks the bit rate and the time by itself.
 
-**What it doesn't check is whether settings make sense.** That is what the program on the
-phone is for.
+**Holding the button for 3 seconds only ends it for a moment.** It disconnects the phone, but
+a program on it can connect again and go on. To stop a paired phone for good, hold the button
+for 10 seconds, which forgets all of them, or unplug the adapter.
+
+**What it doesn't check is whether settings make sense, or whether the motor stands still.**
+That is what the program on the phone is for. Revvia checks both. Another program on a paired
+phone or computer could restart the controller while riding.
 
 A few milliseconds after a message, the controller answers. When it doesn't, the adapter
 waits before the next one, because the controller could take it as the rest of the last one.
@@ -124,6 +128,11 @@ the phones that shouldn't do that, by holding the button for 10 seconds.
 
 What remains:
 
+- **Whoever pairs in this time can read and write from then on,** also a stranger nearby with
+  a normal phone. If the light showed that a phone was paired, but yours isn't connected, hold
+  the button for 10 seconds to forget all, and pair again.
+- A paired phone that is near can take the only connection while you pair a new one.
+  Disconnect it there first.
 - **During the seconds of pairing, someone nearby with special equipment could get between
   the phone and the adapter.** They could then read and change everything that the phone
   can. The project accepts this risk, also for sending (decided on 2026-12-26). If you
@@ -131,8 +140,6 @@ What remains:
 - A device that pairs in this time can say that it is one of the known phones, and then
   takes its place. It can't be told apart from the same phone pairing again. Yours then
   can't connect anymore.
-- If a stranger's device pairs first, yours fails. Then hold the button for 10 seconds
-  to forget all phones, and start again.
 - Anyone near can see that a device named "Revvia CAN Bridge" is there, and recognize it
   again by its Bluetooth address. A changing address would be more private, but could break
   reconnecting from a web page in Chrome.
@@ -145,10 +152,11 @@ What remains:
 
 ## Untested
 
-**Version 2 was only tried at a desk yet.** With [a simulated
+**Version 2 was only tried at a desk so far.** With [a simulated
 controller](bench-tests.md#sending-with-a-simulated-controller), reading, live values, two writes
 and two restarts worked on 2026-12-31. That was before a press on the button became unnecessary.
-A laptop stayed paired when only the program was replaced. Its silence wasn't tested again.
+A laptop stayed paired when only the program was replaced. The silence of version 2 wasn't
+tested again.
 
 These worked with version 1 and the real parts on 2026-12-31: installing, pairing and recording with
 Revvia, [the cable](usb-cable.md), 65,512 frames in 21 seconds without a loss, and that the
@@ -156,9 +164,8 @@ adapter doesn't acknowledge frames at 250 kbit/s. Most of it was with the firmwa
 it was renamed to "Revvia CAN Bridge". The renamed one was installed the same day, and it
 doesn't acknowledge frames either. The rest was only tested on a computer:
 
-- **Everything that version 2 sends.** Its messages are the same, byte for byte, as the ones
-  of the blue Votol adapter that were recorded on a Metacycle. It hasn't talked to a real
-  controller yet.
+- **Version 2 with a real controller.** Its messages are the same, byte for byte, as the ones
+  of the blue Votol adapter that were recorded on a Metacycle.
 - Everything else on the device: the other LED signals, forgetting the phones with the
   button, frames over USB, watchdog, memory use, running for more than 10 minutes
 - Pairing with nRF Connect, and with Chrome on Android, Windows and macOS. Also that it is
