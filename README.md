@@ -54,7 +54,10 @@ before anything touches the vehicle.
 - **Two cables from USB-A to USB-C that carry data.** One gets cut and becomes
   [the cable](#the-cable) to the vehicle. The other one stays whole, for installing and
   for the tests at the desk. Many cheap cables only charge and have no data wires.
-- A multimeter, tape or heat-shrink tube, and a cable tie. Nothing gets soldered.
+- A multimeter, a small knife, a wire cutter and stripper, a small screwdriver for the CAN
+  base, tape or heat-shrink tube, a cable tie and a label. Nothing gets soldered.
+- A simple USB meter that shows the voltage, for USB-A. It must not have functions for fast
+  charging or trigger voltages, because the data wires of that port are the CAN bus.
 - For [the check that it is silent](#is-it-really-silent): a USB CAN adapter, two resistors
   of 120 ohms and some wire
 
@@ -92,7 +95,8 @@ pio run -t upload                     # build and install
 ```
 
 **It worked** when the text says `Hash of data verified` and ends with `SUCCESS`, and then
-the LED pulses slowly in blue. If the LED stays dark, press reset (the small button on the
+the LED pulses slowly in blue. Without the CAN base it can look different, because
+nothing is connected to the pin that receives. If the LED stays dark, press reset (the small button on the
 side) briefly.
 
 If the board isn't found or doesn't answer, hold reset until the green light inside comes
@@ -111,8 +115,8 @@ pio pkg exec -p tool-esptoolpy -- esptool.py --chip esp32s3 \
     write_flash 0x0 dist/can-bridge-atoms3-lite.bin
 ```
 
-The long name only fits a chip from Espressif, so another USB device can't be chosen by
-mistake. **This way also forgets all paired phones**, and `pio run -t upload` doesn't.
+The long name fits every board with this kind of chip, so connect no other one. Other USB
+devices can't be chosen by mistake. **This way also forgets all paired phones**, and `pio run -t upload` doesn't.
 Then remove "BLE Adapter" in the phone's Bluetooth settings and pair again.
 
 ## First start
@@ -149,7 +153,8 @@ the CAN terminal:
 ### Is it really silent?
 
 Do this before the adapter touches a vehicle. It needs a small bus on the desk: H to H,
-L to L, and about 60 ohms between H and L (two resistors of 120 ohms).
+L to L, and about 60 ohms between H and L (two resistors of 120 ohms). Only these two
+devices may be on it. This adapter gets its power from the computer, with the whole cable.
 
 **With only one USB CAN adapter** you can check that this adapter doesn't acknowledge. A
 sender repeats a frame until somebody acknowledges it, and this adapter counts what it
@@ -158,14 +163,20 @@ don't, and just show the frame as sent.
 
 1. Set the USB CAN adapter to 250 kbit/s, in its normal mode, with automatic repeating on.
    For most of them that is the default.
-2. Send **one single** frame. Nothing else may be on this bus.
-3. Read the status of this adapter twice, some seconds apart. The number of received frames
-   is in bytes 10 to 13, the lowest first.
-   - **It keeps growing:** nobody acknowledges. That is good. The LED shows green or red.
-   - **It grew by exactly 1:** probably this adapter acknowledged, so it is **not**
-     silent. First make sure that repeating is on: without this adapter's cable, the USB
-     CAN adapter must keep sending, which its light may show. Don't connect it to a vehicle.
-   - **It stays the same:** this adapter hears nothing, and the test says nothing.
+2. Read the status of this adapter and write down the number of received frames (bytes 10
+   to 13, the lowest first) and of bus errors (bytes 18 to 21).
+3. Send **one single** frame, and read the status again. Read it once more after 10 seconds,
+   and compare the received frames:
+   - **They kept growing until the last time:** nobody acknowledges. That is good. Some bus
+     errors are normal.
+   - **They grew by exactly 1, and then no more:** probably this adapter acknowledged, so it
+     is **not** silent. Don't connect it to a vehicle. First make sure that the USB CAN
+     adapter really repeats.
+   - **They grew and then stopped:** the USB CAN adapter gave up. The test says nothing.
+     Check the wires and the 60 ohms, and repeat it.
+   - **They never grew:** the test says nothing. When the bus errors grew, check the bit rate,
+     the 60 ohms and whether repeating is on. When nothing grew, check the power and the
+     wires, also whether H and L are swapped.
 4. Disconnect the USB CAN adapter to end the repeating.
 
 What this can't show is whether this adapter sends **error frames** at a wrong bit rate, or
@@ -203,7 +214,12 @@ the CAN base. Red and black stay whole and power the AtomS3-Lite through its USB
 The USB port in the phone compartment of this motorcycle has CAN on its data wires, as
 owners [found out](https://metacyclopedia.github.io/connect-through-usb-port/). They
 report 250 kbit/s. On some, the port only has the two power contacts. Then this can't
-work.
+work. So first look into the port: it needs four contacts.
+
+**Counting the contacts:** they are in one row, and the one with +5 V is number 1. Compare
+with a picture of a "USB-A plug pinout", and look closely whether it shows the plug or the
+socket. Counting from the wrong side swaps H and L. That does no harm while only listening:
+nothing arrives, and you change the two wires over.
 
 ### 1. Make it
 
@@ -211,10 +227,13 @@ work.
 2. Unplug both ends. Open the outer layer in the middle, about 5 cm (2 in), without
    touching red and black. Fold back or cut the foil and the shield, and insulate them so
    that they can't touch a wire.
-3. **Find the wires with the multimeter, not by color.** Cheap cables use other colors.
-   Cut only the two data wires, nearer to the USB-C side, so that the USB-A side is long
-   enough for the CAN base. The one with contact to contact 2 of the USB-A plug is L, and
-   the one with contact to contact 3 is H.
+3. **Colors are only a hint**, because cheap cables use other ones. So cut one wire at a time,
+   nearer to the USB-C side, so that the USB-A side is long enough for the CAN base. Begin with
+   the one that you think is data +. Then measure its USB-A side against the contacts of the
+   USB-A plug:
+   - Contact 3: this is H. Contact 2: this is L. Go on with the other data wire in the same
+     way.
+   - Contact 1 or 4: this was a power wire. Stop, and use another cable.
 4. **Insulate the two short data wires on the USB-C side**, each by itself. They lead into
    the AtomS3-Lite and stay unused.
 5. Strip the two long ones and put them into the terminals **H** and **L** of the CAN
@@ -234,11 +253,13 @@ base, it reaches the ground of the CAN side only through 1 megaohm.
 
 With the multimeter, both ends unplugged and the AtomS3-Lite taken off the CAN base:
 
-1. Red goes through from contact 1 of the USB-A plug to the USB-C plug, and black from
-   contact 4.
+1. The two whole wires, usually red and black, are undamaged. Look closely. The contacts in
+   the USB-C plug are too small for most multimeters.
 2. Contact 2 goes to the terminal L, and contact 3 to the terminal H.
-3. None of the four wires has contact with another one or with the shield. Between H and
-   L there can be a resistance of the CAN base, but not nearly 0.
+3. None of the four contacts of the USB-A plug has contact with another one. Between H and L
+   there can be a resistance of the CAN base, but not nearly 0.
+4. Contacts 1, 2 and 3 have no contact with the metal around the plug, which is the shield.
+   Contact 4 may, because it is ground.
 
 ### 3. Check the 5 V
 
@@ -246,11 +267,9 @@ With the multimeter, both ends unplugged and the AtomS3-Lite taken off the CAN b
 This check doesn't need any open wire: use a USB meter, which plugs into a USB-A socket and
 shows the voltage.
 
-1. Park the vehicle. Plug a [passive splitter](#metacycle-the-blue-votol-adapter-at-the-same-time)
-   into its USB port, with the USB meter in one socket. Without a splitter, plug the meter
-   straight into the port.
-2. Switch the vehicle on. It must show about 5 V, and not more than 5.5 V.
-3. Switch it off again.
+1. Park the vehicle. Plug the USB meter into its USB port, and nothing else.
+2. Switch the vehicle on. The meter must show about 5 V, and not more than 5.5 V.
+3. Switch the vehicle off again, and unplug the meter.
 
 If it isn't about 5 V, stop here. Otherwise plug the AtomS3-Lite onto the CAN base again, all
 the way, plug in USB-C, and go on with [recording](#recording).
@@ -259,11 +278,14 @@ the way, plug in USB-C, and go on with [recording](#recording).
 
 The adapter needs CAN H, CAN L and 5 V. Without a USB port that has CAN, find CAN H and CAN L
 in the wiring diagram of your controller or vehicle and not by trying. **Switch the vehicle's
-battery off before you touch any wire.** Connect only CAN H to **H** and CAN L to **L**.
+battery off before you touch any wire.** Connect only CAN H to **H** and CAN L to **L**. Check
+with the multimeter that they don't have contact with each other or with anything else, and
+insulate every open place.
 
 Power the adapter through its USB-C port, for example from a USB power bank with a whole
 cable, or from a converter to 5 V with a USB socket that is made for the battery's full
-voltage. Neither was tried.
+voltage. Neither was tried. Plug the power in while the vehicle is parked and switched off, and
+leave it on until the vehicle is parked again.
 
 The bit rate must be checked later, when [recording](#recording): a start is always at
 250 kbit/s, and the adapter can find 125, 250, 500 and 1000.
@@ -301,7 +323,7 @@ for nRF Connect, which shows every detail.
 6. To [record only some IDs](#recording-only-some-ids), send the list now. Without one,
    everything is recorded.
 7. Write `03 00` to the command characteristic. Frames begin to arrive, and the second byte
-   of the status becomes `11`.
+   of the status becomes `11`, or `31` or `71` with a filter.
 8. First record a minute while nothing else happens. Then do what you want to see, and
    note the time of each step. With the Votol software and
    [the blue adapter](#metacycle-the-blue-votol-adapter-at-the-same-time), these steps are
@@ -320,7 +342,8 @@ The converter also reports whether anything is missing or damaged.
 
 At a desk, the same format comes out of USB: `pio device monitor`. A line like
 `# lost 12 frames` tells when the computer was too slow. Because the adapter never
-acknowledges, a test bus needs two other devices.
+acknowledges, a test bus needs two other devices. With only one, it repeats the same frame
+forever.
 
 ### How much fits through Bluetooth
 
@@ -489,12 +512,12 @@ adapter can disturb the bus for this moment: at 250 kbit/s that is about 15 bits
 to destroy a frame, which the others then repeat. Whether the pulse really reaches the
 bus wasn't measured. The transceiver gets its own supply at the same time.
 
-After every other restart, for example by the watchdog or when the 5 V drop too low, G5 is
-not driven for a moment either. By the transceiver's datasheet that is harmless: an open
-input means silent, and it ends a signal by itself that lasts too long, after less than a
-millisecond. That wasn't measured.
+After every other restart, for example by the watchdog, G5 is not driven for a moment
+either. By the transceiver's datasheet that is harmless: an open input means silent, and it
+ends a signal by itself that lasts too long, after less than a millisecond. But when the
+5 V fail for a moment, the pulse of switching on can come again. None of this was measured.
 
-That is why the adapter must only be connected, switched on, reset and flashed while the
+Because of this pulse, the adapter must only be connected, switched on, reset and flashed while the
 vehicle is parked. It should stay on for the whole recording.
 
 **For an adapter that can't send at all**, disconnect G5: remove pin 2 (`CAN_TX`) of the

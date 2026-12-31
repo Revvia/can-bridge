@@ -16,7 +16,6 @@ struct Status {
     bool armed = false;
     bool mtuTooSmall = false;
     bool detecting = false;
-    // Read back from the hardware: it can't disturb the bus.
     // Read back from the hardware when the bus was opened
     bool silent = false;
     BusState bus = BusState::Closed;

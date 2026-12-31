@@ -4,9 +4,8 @@
 usage: tools/package.py
 
 Builds the firmware, writes dist/can-bridge-atoms3-lite.bin and prints its SHA-256. The
-file belongs at address 0
-of the flash. It fills the gap where paired phones are stored, so installing it
-forgets them.
+file belongs at address 0 of the flash. It fills the gap where paired phones are stored,
+so installing it forgets them.
 
 A later version is meant to be installed over Bluetooth, which needs room for two
 copies. Without that room everybody would have to use USB-C once more, so a build
@@ -109,7 +108,11 @@ def join(bootloader, table, selector, app):
 def build():
     pio = shutil.which("pio") or CORE / "penv/bin/pio"
 
-    if subprocess.run([pio, "run", "--project-dir", PROJECT]).returncode != 0:
+    # BUILD must be where it puts the result, whatever the user has set.
+    env = {**os.environ, "PLATFORMIO_BUILD_DIR": str(BUILD.parent)}
+    command = [pio, "run", "--project-dir", PROJECT]
+
+    if subprocess.run(command, env=env).returncode != 0:
         raise BadBuild("The build failed")
 
 
