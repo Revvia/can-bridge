@@ -127,15 +127,17 @@ On Linux, installing also needs PlatformIO's
    Don't disconnect the board while this runs. It is finished when the text says
    `Hash of data verified` and the command has ended. A `SyntaxWarning` at the beginning is
    harmless.
-8. **Unplug the board.** The new program doesn't start before that, and the LED can stay
-   dark. Put the AtomS3-Lite onto the pins of the CAN base, all the way, and plug USB-C in
-   again. Leave the CAN terminal empty.
-9. **It worked** when the LED pulses slowly in blue.
+8. **Press the small button on the side once, briefly.** The new program doesn't start
+   before that, and the LED can stay dark. Unplugging the board and plugging it in again
+   does the same.
+9. Unplug USB-C. Put the AtomS3-Lite onto the pins of the CAN base, all the way, and plug
+   USB-C in again. Leave the CAN terminal empty.
+10. **It worked** when the LED pulses slowly in blue.
 
-If it says `Permission denied`, the udev rules are missing or not loaded yet: reload
-them. After that, or if the board isn't found or the LED stays dark, unplug it, take it off
-the CAN base and start again at step 5. This always works, also after an installation that was interrupted, because the download mode is
-built into the chip.
+If it says `Permission denied`, the udev rules are missing or not loaded yet: reload them.
+After that, or if the board isn't found or the LED stays dark, unplug it, take it off the
+CAN base and start again at step 5. This always works, also after an installation that was
+interrupted, because the download mode is built into the chip.
 
 The long name in step 7 fits every board with this kind of chip, which is why no other one
 may be connected. Other USB devices can't be chosen by mistake.
@@ -623,10 +625,10 @@ download. There is no WiFi and no update over the air.
 
 ## Untested
 
-Only the logic was tested, on a computer. These need the real parts:
+Apart from installing and starting, only the logic was tested, on a computer. These need the real parts:
 
 - [The cable](#the-cable), also whether the port of the vehicle gives enough current
-- Everything on the device: LED, button, Bluetooth, USB, watchdog, memory use
+- Everything else on the device: the other LED signals, button, Bluetooth, USB, watchdog, memory use
 - Pairing: with Android, and with Web Bluetooth in Chrome on each system. Also that it is
   really refused outside the pairing time, and that known phones reconnect.
 - That Bluetooth connections only get the numbers 0 and 1. The library has room for no
