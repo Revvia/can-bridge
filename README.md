@@ -13,8 +13,8 @@ yourself, in a few minutes and **without soldering**. It works with
 
 The vehicle can be anything that has a CAN bus: a motorcycle, a scooter, a go-kart or
 something homemade. Reading and writing settings needs a Votol controller. The Sondors
-Metacycle is the vehicle that it was made with. Recording worked there with version 1.
-**This is version 2. It is new, and [was only tried at a desk](docs/safety.md#untested).**
+Metacycle is the vehicle that it was made with, and the only one where it was tried so far.
+**This is version 2. It is new, and [much is still untested](docs/safety.md#untested).**
 
 ## The important warnings
 

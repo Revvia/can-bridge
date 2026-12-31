@@ -152,11 +152,15 @@ What remains:
 
 ## Untested
 
-**Version 2 was only tried at a desk so far.** With [a simulated
-controller](bench-tests.md#sending-with-a-simulated-controller), reading, live values, two writes
-and two restarts worked on 2026-12-31. That was before a press on the button became unnecessary.
-A laptop stayed paired when only the program was replaced. The silence of version 2 wasn't
-tested again.
+**Version 2 was tried with one real controller so far,** the one of a Metacycle, on
+2026-12-31, with Revvia in Chrome on Linux. It read the same settings as the blue Votol
+adapter. Then it changed one setting, the soft start level, and changed it back. Reading after each
+write showed exactly that, and no other setting had changed.
+
+With [a simulated controller](bench-tests.md#sending-with-a-simulated-controller), reading, live
+values, writing and restarting worked the same day, and it refused to read or write before
+that was allowed. A laptop stayed paired when only the program was replaced. The silence of
+version 2 wasn't tested again.
 
 These worked with version 1 and the real parts on 2026-12-31: installing, pairing and recording with
 Revvia, [the cable](usb-cable.md), 65,512 frames in 21 seconds without a loss, and that the
@@ -164,8 +168,10 @@ adapter doesn't acknowledge frames at 250 kbit/s. Most of it was with the firmwa
 it was renamed to "Revvia CAN Bridge". The renamed one was installed the same day, and it
 doesn't acknowledge frames either. The rest was only tested on a computer:
 
-- **Version 2 with a real controller.** Its messages are the same, byte for byte, as the ones
-  of the blue Votol adapter that were recorded on a Metacycle.
+- **Version 2 with any other controller,** and other settings than that one. Its messages are
+  the same, byte for byte, as the ones of the blue Votol adapter that were recorded on a
+  Metacycle.
+- What happens on a real controller when a write fails or is interrupted
 - Everything else on the device: the other LED signals, forgetting the phones with the
   button, frames over USB, watchdog, memory use, running for more than 10 minutes
 - Pairing with nRF Connect, and with Chrome on Android, Windows and macOS. Also that it is
