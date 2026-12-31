@@ -412,18 +412,22 @@ void handleButton(uint64_t nowUs) {
     }
 }
 
-// Nothing that one client began goes on with the next one.
-void noticeOtherClient() {
+// Nothing that one client began goes on with the next one. Returns true for a new one.
+bool noticeOtherClient() {
     static uint32_t lastClient = 0;
     const uint32_t client = ble.client();
 
-    if (client != lastClient) {
-        lastClient = client;
-        closeGate();
-        gate.setClient(client);
-        stream.stop();
-        filterDraft.cancel();
+    if (client == lastClient) {
+        return false;
     }
+
+    lastClient = client;
+    closeGate();
+    gate.setClient(client);
+    stream.stop();
+    filterDraft.cancel();
+
+    return true;
 }
 
 }  // namespace
@@ -446,7 +450,12 @@ void loop() {
     const uint64_t nowUs = now();
 
     ble.update();
-    noticeOtherClient();
+
+    // The status must not say what the last client did.
+    if (noticeOtherClient()) {
+        statusAtUs = nowUs;
+    }
+
     handleButton(nowUs);
 
     if (handleCommand()) {
