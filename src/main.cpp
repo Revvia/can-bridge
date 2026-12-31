@@ -448,7 +448,7 @@ void setup() {
 
 void loop() {
     static uint64_t statusAtUs = 0;
-    static uint16_t busOffCount = 0;
+    static uint32_t busOffTotal = 0;
     const uint64_t nowUs = now();
 
     ble.update();
@@ -462,12 +462,11 @@ void loop() {
     sendControllerAnswer();
     const CanStats stats = can.stats();
 
-    // The command to clear begins again with 0.
-    if (stats.busOffCount > busOffCount) {
+    // CanBus stopped sending by itself then.
+    if (stats.busOffTotal != busOffTotal) {
+        busOffTotal = stats.busOffTotal;
         closeGate();
     }
-
-    busOffCount = stats.busOffCount;
 
     sendFrames();
     printConnection();

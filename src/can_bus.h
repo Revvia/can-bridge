@@ -27,6 +27,8 @@ struct CanStats {
     uint8_t txErrors = 0;
     uint8_t rxErrors = 0;
     uint16_t busOffCount = 0;
+    // The same since the start. clear() doesn't change it.
+    uint32_t busOffTotal = 0;
     uint32_t received = 0;
     uint32_t sent = 0;
     // Of the sent ones, those that write settings or restart the controller
@@ -75,8 +77,9 @@ public:
     // The bus is only opened for sending while that is allowed, and only when the bit
     // rate is proven. Changing the bit rate and bus-off also end it. A write or a
     // restart can wait, and must have begun before writeUntilUs. What has begun may go
-    // on after that, because half of a write is worse. When nothing is allowed, a
-    // waiting request ends, also when something is allowed again right after that.
+    // on after that, because half of a write is worse. When nothing is allowed,
+    // everything ends, also a waiting request, and also when something is allowed again
+    // right after that.
     void allow(bool sending, uint64_t writeUntilUs);
 
     // The only way to send. The caller checks whether the client may do this. Frames

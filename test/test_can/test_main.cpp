@@ -259,6 +259,10 @@ void bus_off_ends_sending() {
     hardware.busOff = true;
     f.run(1000);
     TEST_ASSERT_EQUAL(1, f.can.stats().busOffCount);
+    // The permission must end, even when somebody clears the numbers at the same time.
+    f.can.clear();
+    TEST_ASSERT_EQUAL(0, f.can.stats().busOffCount);
+    TEST_ASSERT_EQUAL(1, f.can.stats().busOffTotal);
     f.drove = false;
     f.run(5 * kSecond);
     TEST_ASSERT_FALSE(f.drove);

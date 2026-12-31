@@ -76,7 +76,7 @@ The answer is the first byte of the command with `80` added, then a result:
 | 11 | The controller refused the settings, and stored nothing |
 | 12 | Read the settings first, in this connection. Or the calibration in them can't be right. |
 | 13 | Another adapter talks to the controller. Only one can do that at a time. |
-| 14 | The message didn't get onto the bus completely, so the controller did nothing. Or its permission ended before it began. |
+| 14 | The message didn't get onto the bus completely, so the controller did nothing. Or its permission ended before it began. After a write, see [below](#the-controller). |
 | 15 | The MTU is too small for the settings |
 
 A command that isn't ok changes nothing, with two exceptions: after result 9, the controller
@@ -105,7 +105,9 @@ as soon as you are done with writing. It ends only that, and needs no press whil
 is allowed. Then the next press can be for the next write. Byte 43 of
 [the status](#status) says whether writing is still allowed.
 
-A write or a restart must begin in this time. What has begun is finished.
+A write or a restart must begin in this time. The end of the time and `06 02 00` don't stop
+one that has begun. Another press, `06 00 00`, and a lost connection do. A write that was
+stopped stores nothing.
 
 While something is allowed, the adapter takes part in the bus: it also confirms the
 frames of others. Changing the bit rate then gives result 4.
@@ -132,7 +134,9 @@ as result 9.
   complete. **Only write while the vehicle stands still: it turns the drive off.** `92 00`
   means that the controller accepted the settings. It stores them after that, and only uses
   some of them after a restart. Until then, reading gives back what was written, stored or
-  not. So only reading after a restart shows what was stored.
+  not. So only reading after a restart shows what was stored. **This is also true for a write that
+  failed (results 9, 11 and 14):** it stores nothing or everything, but until a restart,
+  reading can give a mix of old and new settings. Don't use that for another write.
 - **`13`, restart:** the drive is off for about 4 seconds. `93 00` comes before that. Until
   the controller is back, reading gives result 9 or 14. When the motor turns, the controller
   does nothing and doesn't answer, so that is result 9, too.

@@ -389,6 +389,7 @@ void CanBus::checkDriver(uint64_t nowUs) {
         {
             std::lock_guard<std::mutex> guard(mutex_);
             stats_.busOffCount += 1;
+            stats_.busOffTotal += 1;
             // Continues by listening only.
             sendingAllowed_ = false;
         }

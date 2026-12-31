@@ -50,7 +50,7 @@ to 99, 108 and 110, counting from 0. The rest is different:
 
 | Bytes | |
 | --- | --- |
-| 67 | The weak flux calibration. Over serial it is at 84. |
+| 67 | The weak flux calibration. Over serial it is at 84. **What serial has at 67 is something else, and must not be copied to 67 here.** |
 | 112, 113 | The calibration of the current. Over serial it is at 15 and 16. |
 | 114, 115 | The calibration of the voltage. Over serial it is at 13 and 14. |
 | 0, 13 to 16, 49, 50, 84, 101, 116 to 118 | 0 when read, and ignored when written |
@@ -61,7 +61,9 @@ the adapter always writes the calibration that it read before.
 - `55` after a write only says that the checksum was right. The controller stores the
   settings after that, and reading gives back what was written, stored or not, until it is
   restarted.
-- When a frame of a write is missing, it doesn't answer and stores nothing.
+- When a frame of a write is missing, it doesn't answer and stores nothing. But it collects
+  a write in the memory that it reads from. So until a restart, reading gives the new
+  settings that arrived, together with the old ones. The same is true when it answers `AA`.
 
 ## Live values
 
