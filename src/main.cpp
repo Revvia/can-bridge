@@ -67,7 +67,7 @@ CommandResult setPermission(const Command &command, uint32_t client) {
                             (stats.rateProven || stats.normalMode);
     const CommandResult result =
         command.permission == Permission::Read
-            ? gate.allowReading(client, rateProven, now())
+            ? gate.allowReading(client, rateProven)
             : gate.allowWriting(client, command.seconds, rateProven, now());
 
     if (result == CommandResult::Ok) {
@@ -108,8 +108,6 @@ CommandResult execute(const Command &command, uint32_t client) {
                 return CommandResult::Busy;
             }
 
-            // An earlier press isn't good for another bit rate.
-            closeGate();
             const bool accepted = command.bitrateKbit == 0
                                       ? can.detectBitrate()
                                       : can.setBitrate(command.bitrateKbit);
@@ -397,11 +395,6 @@ void publishStatus(const CanStats &stats, uint64_t nowUs) {
 void handleButton(uint64_t nowUs) {
     switch (button.update(digitalRead(board::kButton) == LOW, nowUs)) {
         case Press::None:
-            return;
-        case Press::Short:
-            // A press opens nothing. It only allows the command that does.
-            gate.buttonPressed(nowUs);
-            applyGate();
             return;
         case Press::Long:
             closeGate();

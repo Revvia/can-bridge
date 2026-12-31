@@ -48,7 +48,7 @@ command and wait for its answer before the next.
 | `03`, history (1 byte) | Start the frames. History 0 begins now, 1 begins with the oldest frame in memory. |
 | `04` | Stop the frames. Recording into memory continues. |
 | `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. |
-| `06`, mode (1 byte), seconds (1 byte) | What may be sent. Mode 0 with 0 seconds: nothing, the adapter only listens. Mode 2 with 0 seconds: only reading, until this phone disconnects. Mode 1 with 1 to 60 seconds: also writing, for this long. They need [a press on the button](#allowing-to-send). |
+| `06`, mode (1 byte), seconds (1 byte) | What may be sent. Mode 0 with 0 seconds: nothing, the adapter only listens. Mode 2 with 0 seconds: only reading, until this phone disconnects. Mode 1 with 1 to 60 seconds: also writing, for this long. See [allowing to send](#allowing-to-send). |
 | `07` | Record all IDs. This also ends a filter that was only begun. |
 | `08`, mode (1 byte) | Begin a filter. Mode 0 records only the listed IDs, mode 1 records all except the listed IDs. |
 | `09`, type (1 byte), first ID (4 bytes), last ID (4 bytes) | Add a range to the filter that was begun, up to 32. Type 0 is standard, 1 is extended. Both IDs belong to the range. A single ID is a range with the same ID twice. |
@@ -68,7 +68,7 @@ The answer is the first byte of the command with `80` added, then a result:
 | 3 | Wrong value. For settings: the checksum is wrong, all of them are 0, or a frame of them would look like [a command](controller.md). |
 | 4 | Busy, or the bit rate can't change while sending is allowed |
 | 5 | Nothing may be sent. Only version 1 answers this. |
-| 6 | The button must be pressed first |
+| 6 | Not allowed yet: write [`06`](#allowing-to-send) first |
 | 7 | The bit rate isn't proven: too few frames without errors just now. Or it isn't 250 kbit/s, the only one that Votol controllers have. |
 | 8 | The filter wasn't begun, is full, has another number of ranges, or is an empty list of the only IDs to record. Begin again. |
 | 9 | The controller didn't answer. After a write, it isn't known whether it stored the settings: read them. After a restart, it isn't known whether it did that. |
@@ -92,24 +92,23 @@ frames fit in the memory (2), how many ranges fit in the filter (1) and the feat
 
 ### Allowing to send
 
-The adapter sends nothing until somebody presses its button:
+After a start and after each connection, the adapter only listens. To send, write one of
+these first:
 
-1. Ask the user to **press the large button briefly**.
-2. Within 15 seconds, write `06 02 00` for reading, or `06 01 3C` for writing for 60 seconds.
-   Before the press, the answer is result 6. Asking again every second is fine.
+- `06 02 00` for reading: the settings and live values. It stays allowed until this phone
+  disconnects.
+- `06 01 3C` for writing and restarting too, for 60 seconds. Reading stays allowed after that.
 
-Reading includes the settings and live values. It stays allowed until this phone
-disconnects, also after the time for writing. Writing needs a press of its own each time.
+The adapter must have heard the bus just now. Otherwise the answer is result 7, for example
+while the vehicle is off. Asking again every second is fine.
 
-**While writing is allowed, another press ends everything,** reading too. So write `06 02 00`
-as soon as you are done with writing. It ends only that, and needs no press while anything
-is allowed. Then the next press can be for the next write. Byte 43 of
+Write `06 02 00` again as soon as you are done with writing. It ends only that. Byte 43 of
 [the status](#status) says whether writing is still allowed.
 
 A write or a restart must begin in this time. The end of the time and `06 02 00` don't stop
-one that has begun. Another press, `06 00 00`, a lost connection, and too many errors on the
-bus (bus-off) do. All of these also end the permission to read. A write that was
-stopped stores nothing.
+one that has begun. `06 00 00`, a lost connection, too many errors on the bus (bus-off), and
+holding the button for 3 seconds do. All of these also end the permission to read. A write
+that was stopped stores nothing.
 
 While something is allowed, the adapter takes part in the bus: it also confirms the
 frames of others. Changing the bit rate then gives result 4.

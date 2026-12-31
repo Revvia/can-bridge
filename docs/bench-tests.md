@@ -9,7 +9,7 @@ send the frame again.
 **Results so far, all from 2026-12-31 and with version 1:** tests 1, 2 and 13 passed. In test 13,
 one frame was received 65,512 times, until the USB CAN adapter was switched off. Tests 4 and 15
 passed in part: pairing and recording with Revvia worked on a laptop with Linux, but not every
-detail was checked. The others have not been done yet, and none with version 2.
+detail was checked. The others have not been done yet. With version 2, only pairing and the tests with the simulated controller were done.
 
 1. **[Install](building.md)** with only USB-C connected, with a normal, uncut cable. It says `Hash of data verified`.
 2. **Unplug, put the AtomS3-Lite on the CAN base, connect USB-C again.** Leave the CAN terminal empty. The light pulses slowly in blue. Long red with short gaps means that the CAN hardware didn't start.
@@ -30,14 +30,14 @@ detail was checked. The others have not been done yet, and none with version 2.
 
 ## Sending, with a simulated controller
 
-`tools/pretend_controller.py` plays a Votol controller through a USB CAN adapter with slcan firmware, such as a CANable 2. It needs Linux or macOS with Python, and a bus like in test 13, **with nothing else on it, and never a vehicle.** It says what it hears, and warns about messages that must never come. These tests have not been done yet.
+`tools/pretend_controller.py` plays a Votol controller through a USB CAN adapter with slcan firmware, such as a CANable 2. It needs Linux or macOS with Python, and a bus like in test 13, **with nothing else on it, and never a vehicle.** It says what it hears, and warns about messages that must never come. Reading, writing and restarting worked with the version that still needed a press on the button (2026-12-31).
 
 17. **Start it:** `python3 tools/pretend_controller.py`. The light of the adapter flickers green when a phone is connected.
-18. **Nothing without the button:** connect with Revvia through "Bluetooth Adapter" and don't press the button. After a minute, Revvia gives up, and the program heard nothing.
-19. **Read:** connect again and press the large button briefly. Revvia shows the settings and live values, and the program says that it was read.
-20. **Write:** change one setting in Revvia and write it. Press the button when Revvia asks. The light blinks twice in purple meanwhile. The program shows exactly this change, and Revvia says that it was stored.
+18. **Nothing while only recording:** record with Revvia for a minute, through "Bluetooth CAN Adapter" on the Capture page. The program heard nothing.
+19. **Read:** connect with Revvia through "Bluetooth Adapter". Without a press on the button, Revvia shows the settings and live values, and the program says that it was read.
+20. **Write:** change one setting in Revvia and write it. The light blinks twice in purple meanwhile. The program shows exactly this change, and Revvia says that it was stored.
 21. **Restart,** when Revvia offers it. The setting is still there afterwards.
-22. **Stop in the middle:** begin a write, and press the button once more as soon as the light blinks in purple. Either the write is complete, or nothing is stored.
-23. **Disconnect and connect again.** Reading needs the button again.
+22. **Stop in the middle:** begin a write, and unplug the adapter at once. Either the write is complete, or nothing is stored.
+23. **Disconnect and connect again.** Reading works again at once.
 
 Only then use it with [a vehicle](../README.md#connect-it-to-a-can-bus), parked. Read first, and compare the settings with those from another adapter before the first write.

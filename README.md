@@ -8,12 +8,13 @@ yourself, in a few minutes and **without soldering**. It works with
 - **Record** everything that is on the CAN bus. It can find the bit rate by itself, record
   only chosen IDs, and it counts everything that got lost.
 - **Read and write the settings of a Votol controller,** and see its live values.
-- **It only listens until you press its button.** Nothing is sent before that.
+- **It sends nothing by itself.** For a recording, it only listens. It asks the controller only
+  when a paired phone wants that, for example because you opened the settings in Revvia.
 
 The vehicle can be anything that has a CAN bus: a motorcycle, a scooter, a go-kart or
 something homemade. Reading and writing settings needs a Votol controller. The Sondors
 Metacycle is the vehicle that it was made with. Recording worked there with version 1.
-**This is version 2. It is new, and [wasn't tried on a real board yet](docs/safety.md#untested).**
+**This is version 2. It is new, and [was only tried at a desk](docs/safety.md#untested).**
 
 ## The important warnings
 
@@ -84,11 +85,11 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 
 1. **Turn the vehicle on.** Without power, the controller says nothing.
 2. **Pair, only the first time:** hold the large button on top for 3 seconds until the light
-   blinks in cyan (blue-green), and release it. You have 60 seconds to connect.
+   blinks in cyan (blue-green), and release it. You have 60 seconds to connect. If this
+   phone or computer was paired before, remove "Revvia CAN Bridge" in its Bluetooth settings
+   first. [After installing again](docs/building.md#installing-again), that is necessary.
 3. **Connect in Revvia:** "Bluetooth CAN Adapter" on the Capture page for recording, or
    "Bluetooth Adapter" for the settings. Choose "Revvia CAN Bridge".
-4. **For settings, press the large button briefly** when Revvia asks for it: once after
-   connecting, and once before each write. Recording doesn't need it.
 
 Revvia needs Chrome on Android, or Chrome or Edge on a computer. For recording with another
 app, see [recording without Revvia](docs/recording.md).
@@ -121,7 +122,7 @@ This is the large one on top. The small one on the side is reset.
 
 | Press | |
 | --- | --- |
-| Short, under 1 second | Allows the connected phone to read the settings, or to write them. It has 15 seconds to ask for that. While writing is allowed: ends everything. |
+| Shorter than 3 seconds | Nothing |
 | 3 to 10 seconds, then release | One new phone can pair, for 60 seconds. Disconnects the phone that is connected. |
 | 10 seconds | Forgets all phones. White means that none is left. |
 
@@ -130,18 +131,18 @@ This is the large one on top. The small one on the side is reset.
 For your own program. [The protocol](docs/protocol.md) has every byte, the answers, the format
 of the frames and the status, and how to connect from a web page.
 
-| Command | What it does | Press on the button |
+| Command | What it does | Needs first |
 | --- | --- | --- |
 | `01` | Version, and what this adapter can do | |
 | `02` | Set the bit rate, 125, 250, 500 or 1000 kbit/s, or find it | |
 | `03`, `04` | Start and stop sending the frames to the phone. The adapter remembers the last 4096. | |
 | `05` | Clear the memory and the counters | |
-| `06` | Allow reading, allow writing for up to 60 seconds, or end that | Yes, to allow |
+| `06` | Allow reading, allow writing for up to 60 seconds, or end that | |
 | `07` to `0A` | Choose which IDs are recorded | |
-| `10` | Read the settings of a Votol controller | Needs `06` |
-| `11` | Read its live values | Needs `06` |
-| `12` | Write its settings | Needs `06` for writing |
-| `13` | Restart it | Needs `06` for writing |
+| `10` | Read the settings of a Votol controller | `06` |
+| `11` | Read its live values | `06` and `10` |
+| `12` | Write its settings | `06` for writing, and `10` |
+| `13` | Restart it | `06` for writing |
 
 There is no command that sends a frame of your choice.
 

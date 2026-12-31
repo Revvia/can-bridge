@@ -47,7 +47,8 @@ enum class CommandResult : uint8_t {
     BadValue = 3,
     Busy = 4,
     // 5 was "nothing may be sent" in version 1. Never use it for something else.
-    NeedsButton = 6,
+    // A command has to allow it first.
+    NotAllowed = 6,
     RateNotProven = 7,
     BadFilter = 8,
     // Only for commands to the controller

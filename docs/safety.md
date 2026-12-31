@@ -48,17 +48,15 @@ live values and restart it. A program can't send a frame of its choice, and ther
 remote control, no storing of a calibration and no firmware update. It needs all of this:
 
 - a phone that is paired, with an encrypted connection
-- a short press on the button while this phone is connected, at most 15 seconds before the
-  command that allows sending
-- that command from the same phone, in the same connection. It allows reading until Bluetooth
-  disconnects, or writing and restarting for at most 60 seconds.
+- a command from this phone that allows it, in the same connection. It allows reading until
+  Bluetooth disconnects, or also writing and restarting for at most 60 seconds.
 - 250 kbit/s, and a bit rate that was just proven right: at least 50 frames without an error
   between them, the last one less than a second ago
 - for writing, that this phone read the settings before
 
 It ends when Bluetooth disconnects or another phone connects, and after too many errors on
-the bus (bus-off). Another press ends it while writing is allowed. Holding the button always
-does. Then the adapter only listens again. The task for the CAN bus also checks the bit rate
+the bus (bus-off). Holding the button for 3 seconds ends it too. Then the adapter only
+listens again. The task for the CAN bus also checks the bit rate
 and the time by itself.
 
 **What it doesn't check is whether settings make sense.** That is what the program on the
@@ -120,6 +118,10 @@ may finish up to 40 seconds later, so that there is time for the question on the
 Only a paired phone with an encrypted connection can read anything or send commands.
 Others are disconnected after some seconds.
 
+**A paired phone needs no press on the button to read or write** (decided on 2026-12-31).
+So a program on it can write settings whenever it is in range and the vehicle is on. Forget
+the phones that shouldn't do that, by holding the button for 10 seconds.
+
 What remains:
 
 - **During the seconds of pairing, someone nearby with special equipment could get between
@@ -143,7 +145,10 @@ What remains:
 
 ## Untested
 
-**Version 2 hasn't run on a real board yet,** so all of it is untried there, its silence too.
+**Version 2 was only tried at a desk yet.** With [a simulated
+controller](bench-tests.md#sending-with-a-simulated-controller), reading, live values, two writes
+and two restarts worked on 2026-12-31. That was before a press on the button became unnecessary.
+A laptop stayed paired when only the program was replaced. Its silence wasn't tested again.
 
 These worked with version 1 and the real parts on 2026-12-31: installing, pairing and recording with
 Revvia, [the cable](usb-cable.md), 65,512 frames in 21 seconds without a loss, and that the

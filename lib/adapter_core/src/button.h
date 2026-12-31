@@ -2,21 +2,18 @@
 
 #include <cstdint>
 
-// Tells short, long and very long presses apart. A contact bounces, so a change
-// only counts after it was stable for a while. A button that is held during the
-// start is ignored until it is released.
+// Tells long and very long presses apart. Shorter ones do nothing. A contact bounces,
+// so a change only counts after it was stable for a while. A button that is held
+// during the start is ignored until it is released.
 class Button {
 public:
     enum class Press : uint8_t {
         None,
-        Short,     // Reported when it is released
         Long,      // Reported when it is released
         VeryLong,  // Reported while it is still held
     };
 
     static constexpr uint64_t kStableUs = 30000;
-    // Between a short and a long press is a gap that does nothing.
-    static constexpr uint64_t kShortUs = 1000000;
     static constexpr uint64_t kLongUs = 3000000;
     static constexpr uint64_t kVeryLongUs = 10000000;
 
@@ -57,11 +54,7 @@ public:
 
         timing_ = false;
 
-        if (heldUs_ >= kLongUs) {
-            return Press::Long;
-        }
-
-        return heldUs_ < kShortUs ? Press::Short : Press::None;
+        return heldUs_ >= kLongUs ? Press::Long : Press::None;
     }
 
     // Releasing it now would be a long press.

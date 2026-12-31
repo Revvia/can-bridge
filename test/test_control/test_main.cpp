@@ -201,43 +201,30 @@ void bad_commands_change_nothing() {
     TEST_ASSERT_EQUAL_UINT8(42, command.seconds);
 }
 
-void gate_needs_a_recent_press_for_every_opening() {
+void gate_is_closed_until_a_command() {
     TransmitGate gate = gateWithClient();
     TEST_ASSERT_FALSE(gate.mayRead());
-    expectAllowed(CommandResult::NeedsButton, gate.allowReading(kClient, true, 0));
-    expectAllowed(CommandResult::NeedsButton,
-                  gate.allowWriting(kClient, 1, true, 0));
-    gate.buttonPressed(kSecond);
-    const uint64_t end = kSecond + TransmitGate::kButtonValidUs;
-    expectAllowed(CommandResult::NeedsButton,
-                  gate.allowWriting(kClient, 1, true, end));
-    expectAllowed(CommandResult::NeedsButton, gate.allowReading(kClient, true, end));
-    gate.buttonPressed(kSecond);
-    expectAllowed(CommandResult::BadValue,
-                  gate.allowWriting(kClient, 0, true, end - 1));
-    expectAllowed(CommandResult::BadValue,
-                  gate.allowWriting(kClient, 61, true, end - 1));
-    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 1, true, end - 1));
-    expectAllowed(CommandResult::NeedsButton,
-                  gate.allowWriting(kClient, 1, true, end - 1));
+    TEST_ASSERT_FALSE(gate.mayWrite(0));
+    expectAllowed(CommandResult::BadValue, gate.allowWriting(kClient, 0, true, 0));
+    expectAllowed(CommandResult::BadValue, gate.allowWriting(kClient, 61, true, 0));
+    TEST_ASSERT_FALSE(gate.mayRead());
+    expectAllowed(CommandResult::Ok, gate.allowReading(kClient, true));
+    TEST_ASSERT_TRUE(gate.mayRead());
+    TEST_ASSERT_FALSE(gate.mayWrite(0));
 }
 
-void going_back_to_reading_needs_no_press() {
+void allowing_only_reading_ends_writing() {
     TransmitGate gate = gateWithClient();
-    gate.buttonPressed(0);
     expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 1));
     // Not for somebody else
-    expectAllowed(CommandResult::NeedsButton,
-                  gate.allowReading(kClient + 1, true, 2));
+    expectAllowed(CommandResult::NotAllowed, gate.allowReading(kClient + 1, true));
     TEST_ASSERT_TRUE(gate.mayWrite(2));
-    expectAllowed(CommandResult::Ok, gate.allowReading(kClient, true, 2));
+    // This only takes something away, so it always works.
+    expectAllowed(CommandResult::Ok, gate.allowReading(kClient, false));
     TEST_ASSERT_FALSE(gate.mayWrite(2));
     TEST_ASSERT_TRUE(gate.mayRead());
-    expectAllowed(CommandResult::Ok, gate.allowReading(kClient, true, 3));
-    // The next press is for writing again, and doesn't close anything.
-    gate.buttonPressed(4);
-    TEST_ASSERT_TRUE(gate.mayRead());
-    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 5));
+    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 3));
+    TEST_ASSERT_TRUE(gate.mayWrite(3));
 }
 
 void commands_need_the_right_permission() {
@@ -247,30 +234,26 @@ void commands_need_the_right_permission() {
 
     for (const CommandKind kind : all) {
         TEST_ASSERT_TRUE(isForController(kind));
-        expectAllowed(CommandResult::NeedsButton, gate.check(kind, kClient, 0));
+        expectAllowed(CommandResult::NotAllowed, gate.check(kind, kClient, 0));
     }
 
     TEST_ASSERT_FALSE(isForController(CommandKind::SetMode));
-    gate.buttonPressed(0);
-    gate.allowReading(kClient, true, 1);
+    gate.allowReading(kClient, true);
     expectAllowed(CommandResult::Ok, gate.check(all[0], kClient, 1));
     expectAllowed(CommandResult::Ok, gate.check(all[1], kClient, 1));
-    expectAllowed(CommandResult::NeedsButton, gate.check(all[2], kClient, 1));
-    expectAllowed(CommandResult::NeedsButton, gate.check(all[3], kClient, 1));
-    gate.buttonPressed(1);
+    expectAllowed(CommandResult::NotAllowed, gate.check(all[2], kClient, 1));
+    expectAllowed(CommandResult::NotAllowed, gate.check(all[3], kClient, 1));
     gate.allowWriting(kClient, 1, true, 1);
 
     for (const CommandKind kind : all) {
         expectAllowed(CommandResult::Ok, gate.check(kind, kClient, 1));
-        expectAllowed(CommandResult::NeedsButton,
-                      gate.check(kind, kClient + 1, 1));
+        expectAllowed(CommandResult::NotAllowed, gate.check(kind, kClient + 1, 1));
     }
 }
 
 void writing_ends_by_itself() {
     TransmitGate gate = gateWithClient();
     TEST_ASSERT_EQUAL_UINT8(0, gate.secondsToWrite(5));
-    gate.buttonPressed(0);
     expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 2, true, 5));
     TEST_ASSERT_EQUAL_UINT8(2, gate.secondsToWrite(5));
     const uint64_t end = 5 + 2 * kSecond;
@@ -285,69 +268,42 @@ void writing_ends_by_itself() {
     TEST_ASSERT_FALSE(gate.mayWrite(5 + 4294967296ULL * 1000));
 }
 
-void reading_never_allows_writing_and_stays() {
+void close_ends_everything() {
     TransmitGate gate = gateWithClient();
-    gate.buttonPressed(0);
-    expectAllowed(CommandResult::Ok, gate.allowReading(kClient, true, 1));
-    TEST_ASSERT_TRUE(gate.mayRead());
-    TEST_ASSERT_FALSE(gate.mayWrite(1));
-    expectAllowed(CommandResult::NeedsButton,
-                  gate.allowWriting(kClient, 60, true, 2));
-    // Another press is for writing, and doesn't end reading.
-    gate.buttonPressed(3);
-    TEST_ASSERT_TRUE(gate.mayRead());
-    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 4));
-    TEST_ASSERT_FALSE(gate.mayWrite(4 + 60 * kSecond));
-    TEST_ASSERT_TRUE(gate.mayRead());
-    gate.setClient(0);
-    TEST_ASSERT_FALSE(gate.mayRead());
-}
-
-void press_or_close_ends_everything() {
-    TransmitGate gate = gateWithClient();
-    gate.buttonPressed(0);
-    expectAllowed(CommandResult::Ok, gate.allowReading(kClient, true, 1));
-    gate.buttonPressed(1);
     expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 1));
-    gate.buttonPressed(2);
+    gate.close();
     TEST_ASSERT_FALSE(gate.mayWrite(2));
     TEST_ASSERT_FALSE(gate.mayRead());
-    // That press closed it and must not count for opening it again.
-    expectAllowed(CommandResult::NeedsButton,
-                  gate.allowWriting(kClient, 60, true, 3));
-    gate.buttonPressed(4);
-    gate.close();
-    expectAllowed(CommandResult::NeedsButton, gate.allowReading(kClient, true, 5));
 }
 
-void only_the_client_of_the_press_can_open_the_gate() {
+void only_the_connected_client_can_open_the_gate() {
     TransmitGate gate;
-    // Nobody trusted is connected, so this press counts for nobody.
-    gate.buttonPressed(0);
-    expectAllowed(CommandResult::NeedsButton, gate.allowWriting(0, 1, true, 1));
+    // Nobody trusted is connected.
+    expectAllowed(CommandResult::NotAllowed, gate.allowWriting(0, 1, true, 1));
+    expectAllowed(CommandResult::NotAllowed, gate.allowReading(0, true));
     gate.setClient(kClient);
-    expectAllowed(CommandResult::NeedsButton, gate.allowReading(kClient, true, 1));
-    gate.buttonPressed(2);
-    expectAllowed(CommandResult::NeedsButton,
-                  gate.allowReading(kClient + 1, true, 3));
+    expectAllowed(CommandResult::NotAllowed, gate.allowReading(kClient + 1, true));
+    expectAllowed(CommandResult::NotAllowed,
+                  gate.allowWriting(kClient + 1, 1, true, 1));
+    TEST_ASSERT_FALSE(gate.mayRead());
+    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 1));
+    gate.setClient(kClient);
+    TEST_ASSERT_TRUE(gate.mayWrite(2));
+    // What was allowed isn't for the next one.
     gate.setClient(kClient + 1);
-    expectAllowed(CommandResult::NeedsButton,
-                  gate.allowWriting(kClient + 1, 1, true, 3));
-    gate.buttonPressed(4);
-    gate.setClient(kClient + 1);
-    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient + 1, 1, true, 5));
-    gate.setClient(0);
+    TEST_ASSERT_FALSE(gate.mayWrite(2));
     TEST_ASSERT_FALSE(gate.mayRead());
 }
 
 void gate_needs_a_proven_bit_rate() {
     TransmitGate gate = gateWithClient();
-    gate.buttonPressed(0);
     expectAllowed(CommandResult::RateNotProven,
                   gate.allowWriting(kClient, 1, false, 1));
-    expectAllowed(CommandResult::RateNotProven, gate.allowReading(kClient, false, 1));
+    expectAllowed(CommandResult::RateNotProven, gate.allowReading(kClient, false));
     TEST_ASSERT_FALSE(gate.mayRead());
-    expectAllowed(CommandResult::Ok, gate.allowReading(kClient, true, 2));
+    expectAllowed(CommandResult::Ok, gate.allowReading(kClient, true));
+    expectAllowed(CommandResult::RateNotProven,
+                  gate.allowWriting(kClient, 1, false, 1));
 }
 
 void rate_proof_needs_clean_and_recent_frames() {
@@ -978,10 +934,11 @@ void button_ignores_bounces_and_the_start() {
     expectPress(Press::None, button, false, t + 60000);
     expectPress(Press::None, button, true, t + 70000);
     expectPress(Press::None, button, true, t + 100000);
-    expectPress(Press::None, button, false, t + 200000);
-    expectPress(Press::None, button, false, t + 229999);
-    expectPress(Press::Short, button, false, t + 230000);
-    expectPress(Press::None, button, false, t + kSecond);
+    const uint64_t released = t + 70000 + Button::kLongUs;
+    expectPress(Press::None, button, false, released);
+    expectPress(Press::None, button, false, released + 29999);
+    expectPress(Press::Long, button, false, released + 30000);
+    expectPress(Press::None, button, false, released + kSecond);
 }
 
 Button::Press holdFor(uint64_t us) {
@@ -999,8 +956,7 @@ Button::Press holdFor(uint64_t us) {
 
 void button_tells_presses_apart() {
     using Press = Button::Press;
-    TEST_ASSERT_TRUE(holdFor(Button::kShortUs - 1) == Press::Short);
-    TEST_ASSERT_TRUE(holdFor(Button::kShortUs) == Press::None);
+    TEST_ASSERT_TRUE(holdFor(kSecond / 2) == Press::None);
     TEST_ASSERT_TRUE(holdFor(Button::kLongUs - 1) == Press::None);
     TEST_ASSERT_TRUE(holdFor(Button::kLongUs) == Press::Long);
     TEST_ASSERT_TRUE(holdFor(Button::kVeryLongUs - 1) == Press::Long);
@@ -1102,13 +1058,12 @@ int main() {
     RUN_TEST(a_changed_bit_in_the_settings_is_found);
     RUN_TEST(commands_need_their_exact_length);
     RUN_TEST(bad_commands_change_nothing);
-    RUN_TEST(gate_needs_a_recent_press_for_every_opening);
-    RUN_TEST(going_back_to_reading_needs_no_press);
+    RUN_TEST(gate_is_closed_until_a_command);
+    RUN_TEST(allowing_only_reading_ends_writing);
     RUN_TEST(commands_need_the_right_permission);
     RUN_TEST(writing_ends_by_itself);
-    RUN_TEST(reading_never_allows_writing_and_stays);
-    RUN_TEST(press_or_close_ends_everything);
-    RUN_TEST(only_the_client_of_the_press_can_open_the_gate);
+    RUN_TEST(close_ends_everything);
+    RUN_TEST(only_the_connected_client_can_open_the_gate);
     RUN_TEST(gate_needs_a_proven_bit_rate);
     RUN_TEST(rate_proof_needs_clean_and_recent_frames);
     RUN_TEST(filter_records_everything_unless_told_otherwise);
