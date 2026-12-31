@@ -33,7 +33,8 @@ an app that shows every detail.
 with `#` are remarks: which time in the phone's log belongs to the first frame, where a
 new recording begins, and which kind of filter was on. For programs that don't like them,
 remove them with `grep -v '^#'`. The times are seconds since the adapter was switched on.
-The converter also reports whether anything is missing or damaged.
+The converter also reports whether anything is missing or damaged. When the same log
+also has the settings of a controller, each time counts as one damaged value.
 
 At a desk, the same format comes out of USB: `pio device monitor`. A line like
 `# lost 12 frames` tells when the computer was too slow. Because the adapter never
