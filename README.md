@@ -7,7 +7,7 @@ its Capture page. Other programs can use it too, because
 [the protocol](docs/protocol.md) is open. The vehicle can be anything that has a CAN bus: a
 motorcycle, a scooter, a go-kart or something homemade.
 
-**Nothing here was tried on real hardware yet.** See [Untested](#untested).
+**So far, only installing and starting were tried on real hardware.** See [Untested](#untested).
 
 Version 1 only listens:
 
@@ -85,46 +85,75 @@ add `--upgrade` to the first command and repeat the second. Nothing is deleted.
 On Linux, installing also needs PlatformIO's
 [udev rules](https://docs.platformio.org/en/latest/core/installation/udev-rules.html).
 
-Then, in the folder of this project. **If `pio` isn't found, write
-`~/.platformio/penv/bin/pio` instead.**
+### Every step, the first time
 
-```sh
-pio test -e native -e nimble          # tests, no hardware needed
-python3 -m unittest discover tools    # tests of the Python programs
-pio run -t upload                     # build and install
-```
+1. Get the files of this project, with git or as a ZIP file, and open a terminal in that
+   folder.
+2. Install PlatformIO as described above. On Linux, also install the udev rules, and reload
+   them as that page says. **If `pio` isn't found later, write
+   `~/.platformio/penv/bin/pio` instead,** or on Windows
+   `%USERPROFILE%\.platformio\penv\Scripts\pio.exe`.
+3. Build the file. This needs no hardware:
 
-**It worked** when the text says `Hash of data verified` and ends with `SUCCESS`, and then
-the LED pulses slowly in blue. Without the CAN base it can look different, because
-nothing is connected to the pin that receives. If the LED stays dark, press reset (the small button on the
-side) briefly.
+   ```sh
+   python3 tools/package.py              # builds dist/can-bridge-atoms3-lite.bin
+   ```
 
-If the board isn't found or doesn't answer, hold reset until the green light inside comes
-on, about 2 seconds, and then release it. That is the download mode. Run the command again,
-and press reset briefly afterwards. This always works, also after an installation that was
-interrupted, because this mode is built into the chip.
+   To run the tests too, which needs a C++ compiler such as g++:
 
-### One file for everything
+   ```sh
+   pio test -e native -e nimble
+   python3 -m unittest discover tools    # tests of the Python programs
+   ```
 
-`tools/package.py` builds the firmware as one file, `dist/can-bridge-atoms3-lite.bin`, and
-prints its SHA-256. This one file goes to address 0. On Linux:
+4. Disconnect the adapter from everything, also from the vehicle. Disconnect every other
+   board with an ESP32 from the computer.
+5. Connect the AtomS3-Lite to the computer with a whole USB-C data cable. A cable that only
+   charges doesn't work.
+6. **Hold the small button on the side for about 2 seconds, until a green light comes on
+   inside. Then release it.** This is reset, not the large button on top. The green light
+   goes out again. That is right: the board is now in download mode and waits for a new
+   program.
+7. Install. On Linux:
 
-```sh
-pio pkg exec -p tool-esptoolpy -- esptool.py --chip esp32s3 \
-    --port /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_* \
-    write_flash 0x0 dist/can-bridge-atoms3-lite.bin
-```
+   ```sh
+   pio pkg exec -p tool-esptoolpy -- esptool.py --chip esp32s3 \
+       --port /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_* \
+       write_flash 0x0 dist/can-bridge-atoms3-lite.bin
+   ```
 
-The long name fits every board with this kind of chip, so connect no other one. Other USB
-devices can't be chosen by mistake. **This way also forgets all paired phones**, and `pio run -t upload` doesn't.
-Then remove "BLE Adapter" in the phone's Bluetooth settings and pair again.
+   On Windows or macOS, use `pio run -t upload` instead.
+
+   Don't disconnect the board while this runs. It is finished when the text says
+   `Hash of data verified` and the command has ended. A `SyntaxWarning` at the beginning is
+   harmless.
+8. **Unplug the board.** The new program doesn't start before that, and the LED can stay
+   dark. Put the AtomS3-Lite onto the pins of the CAN base, all the way, and plug USB-C in
+   again. Leave the CAN terminal empty.
+9. **It worked** when the LED pulses slowly in blue.
+
+If it says `Permission denied`, the udev rules are missing or not loaded yet: reload
+them. After that, or if the board isn't found or the LED stays dark, unplug it, take it off
+the CAN base and start again at step 5. This always works, also after an installation that was interrupted, because the download mode is
+built into the chip.
+
+The long name in step 7 fits every board with this kind of chip, which is why no other one
+may be connected. Other USB devices can't be chosen by mistake.
+
+### Installing again
+
+Repeat the steps from step 3. **That also forgets all paired phones**, so remove
+"BLE Adapter" in the phone's Bluetooth settings afterwards, and pair again.
+
+To keep the paired phones, use `pio run -t upload` in step 7. It builds and installs, and
+ends with `SUCCESS`.
 
 ## First start
 
-Disconnect USB-C. Plug the AtomS3-Lite onto the pins of the CAN base, all the way. Without
-the base, the pin that receives is connected to nothing.
+The AtomS3-Lite must be on the CAN base. Without it, the pin that receives is connected to
+nothing.
 
-Then at a desk, with the adapter only connected to the computer's USB-C, and nothing on
+Do this at a desk, with the adapter only connected to the computer's USB-C, and nothing on
 the CAN terminal:
 
 1. After installing, the LED **pulses slowly in blue**: it waits for a phone. When it

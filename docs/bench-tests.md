@@ -1,6 +1,6 @@
 # Tests at the desk, before the first vehicle
 
-Do these in order after [building](../README.md#installing). None of them has been done yet. Stop when a result is different.
+Do these in order after [building](../README.md#installing). Tests 1 and 2 passed on 2026-12-31. The others have not been done yet. Stop when a result is different.
 
 1. **[Install](../README.md#installing)** with only USB-C connected, with the whole cable and not the cut one. It says `Hash of data verified`.
 2. **Unplug, put the AtomS3-Lite on the CAN base, connect USB-C again.** Leave the CAN terminal empty. The light pulses slowly in blue. Long red with short gaps means that the CAN hardware didn't start.
