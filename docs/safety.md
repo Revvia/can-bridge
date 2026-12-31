@@ -153,9 +153,12 @@ What remains:
 ## Untested
 
 **Version 2 was tried with one real controller so far,** the one of a Metacycle, on
-2026-12-31, with Revvia in Chrome on Linux. It read the same settings as the blue Votol
-adapter. Then it changed one setting, the soft start level, and changed it back. Reading after each
-write showed exactly that, and no other setting had changed.
+2026-12-31, with Revvia in Chrome on Linux. Every setting that can be read over CAN was the
+same as with the blue Votol adapter. Then it changed one setting, the soft start level, and
+changed it back. Reading after each write showed exactly that, and no other setting had
+changed. It isn't confirmed whether the adapter or a person restarted the controller after
+the writes. [Only reading after a restart shows what was
+stored](controller.md#the-settings).
 
 With [a simulated controller](bench-tests.md#sending-with-a-simulated-controller), reading, live
 values, writing and restarting worked the same day, and it refused to read or write before
@@ -171,6 +174,8 @@ doesn't acknowledge frames either. The rest was only tested on a computer:
 - **Version 2 with any other controller,** and other settings than that one. Its messages are
   the same, byte for byte, as the ones of the blue Votol adapter that were recorded on a
   Metacycle.
+- Restarting a real controller with `13`: not confirmed
+- Live values from a real controller
 - What happens on a real controller when a write fails or is interrupted
 - Everything else on the device: the other LED signals, forgetting the phones with the
   button, frames over USB, watchdog, memory use, running for more than 10 minutes

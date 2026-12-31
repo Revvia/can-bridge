@@ -164,8 +164,8 @@ with ESP-IDF 5.5. This firmware stays on core 2.0.17 with ESP-IDF 4.4.7, because
   needs it for keeping silent
 - the core's own configuration replaces settings for NimBLE from `platformio.ini`, such
   as the number of connections. That would have to be solved in another way.
-- nothing here was tried on a device yet, and changing the core and the hardware at the
-  same time makes mistakes hard to find
+- this firmware was tried on a device only with core 2.0.17, and changing the core means
+  testing everything again
 
 A good reason to move later: the core turns on Espressif's own fix for the listen-only
 bug (`CONFIG_TWAI_ERRATA_FIX_LISTEN_ONLY_DOM=y`). After moving, check again:
