@@ -63,6 +63,7 @@ struct FakeHardware {
     std::deque<twai_message_t> waiting;
     std::vector<twai_message_t> sent;
     uint32_t alerts = 0;
+    bool refusesFrames = false;
     // Whether another device confirms what this one sends
     bool confirms = true;
     // What the controller on the bus does with a frame that was sent
@@ -293,7 +294,8 @@ inline esp_err_t twai_receive(twai_message_t *message, TickType_t wait) {
     return ESP_OK;
 }
 inline esp_err_t twai_transmit(const twai_message_t *message, TickType_t) {
-    if (!hardware.controllerDrivesBus || hardware.mode != TWAI_MODE_NORMAL) {
+    if (hardware.refusesFrames || !hardware.controllerDrivesBus ||
+        hardware.mode != TWAI_MODE_NORMAL) {
         return ESP_FAIL;
     }
 

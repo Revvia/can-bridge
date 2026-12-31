@@ -33,8 +33,9 @@ SETTINGS = bytes.fromhex(
 )
 # What the controller ignores when it is written
 IGNORED = [0, 13, 14, 15, 16, 49, 50, 84, 101, *range(112, 119)]
-# After this long without the next frame, a write is forgotten.
+# After this long without the next frame, it forgets what was begun.
 UNFINISHED = 0.5
+# Without any frame after a restart. Until it drives again, it takes about 4 seconds.
 RESTARTING = 1.8
 
 
@@ -78,6 +79,7 @@ class Controller:
             self.say("  a write was not finished, so nothing is stored")
             self.block = None
 
+        is_late = now - self.last > UNFINISHED
         self.last = now
 
         if self.block is not None:
@@ -85,7 +87,11 @@ class Controller:
 
         if self.is_live:
             self.is_live = False
-            return self.live(data)
+
+            if not is_late:
+                return self.live(data)
+
+            self.say("  a request for live values was not finished")
 
         if data[1:4] != MARK:
             self.say(f"  unknown: {data.hex()}")
@@ -111,6 +117,15 @@ class Controller:
         return []
 
     def live(self, data):
+        # The rest of the first frame counts too. It is always 00 AA 00 00.
+        checksum = 0xDC ^ 0xAA
+
+        for byte in data[:7]:
+            checksum ^= byte
+
+        if checksum != data[7]:
+            self.say(f"!!! WRONG CHECKSUM of a request for live values: {data.hex()}")
+
         if data[2] == 0x55:
             self.say(f"!!! STORES THE CALIBRATION: {data.hex()}")
 
@@ -118,6 +133,10 @@ class Controller:
         current = int.from_bytes(data[5:7], "big")
         self.say(f"live values, kind {data[0]:02x}, calibration {voltage} {current}")
         right = int.from_bytes(self.shown[114:116], "little")
+
+        if voltage != right:
+            self.say(f"!!! WRONG CALIBRATION, the right one is {right}")
+
         # The real one also measures with the calibration in the request.
         measured = round(757 * voltage / right)
 
@@ -204,16 +223,20 @@ class Canable:
 
         *lines, self.text = (self.text + os.read(self.file, 4096)).split(b"\r")
 
-        return [parse(line) for line in lines if line[:1] in b"tTrR" and line]
+        return [frame for frame in map(parse, lines) if frame]
 
 
 def parse(line):
-    if line[:1] != b"t":
+    """Returns None for what is no frame, or a damaged one."""
+    if line.startswith((b"T", b"r", b"R")):
         return None, b""
 
-    size = int(line[4:5], 16)
+    match = re.fullmatch(rb"t([0-9a-fA-F]{3})([0-8])((?:[0-9a-fA-F]{2})*)", line)
 
-    return int(line[1:4], 16), bytes.fromhex(line[5 : 5 + 2 * size].decode())
+    if not match or len(match[3]) != 2 * int(match[2]):
+        return None
+
+    return int(match[1], 16), bytes.fromhex(match[3].decode())
 
 
 def find_port():
@@ -263,8 +286,13 @@ def play(canable, controller):
         is_asked = asked_at is not None and now - asked_at < 10
 
         # While the adapter only listens, nobody confirms frames. Then the first one is
-        # repeated all the time, and more would only wait.
-        if now >= next_at and now >= controller.off_until and (is_asked or alone < 20):
+        # repeated all the time, and the others only wait.
+        if now >= next_at and now >= controller.off_until:
+            if alone == 20:
+                # Also throws away the frames that nobody confirmed
+                canable.open()
+                alone = 0
+
             alone += 0 if is_asked else 1
             next_at = now + (0.05 if is_asked else 2)
             canable.send(0x100, bytes(8))
@@ -280,10 +308,10 @@ def main():
         play(canable, Controller(lambda text: print(text, flush=True)))
     except KeyboardInterrupt:
         pass
-    except TimeoutError:
-        sys.exit("The CANable hangs. Unplug it from the computer, and plug it in again.")
+    except OSError:
+        sys.exit("The CANable is gone or hangs. Unplug it from the computer, and plug it in again.")
     finally:
-        with contextlib.suppress(TimeoutError):
+        with contextlib.suppress(OSError):
             canable.close()
 
 

@@ -16,7 +16,11 @@ constexpr size_t kCalibrationSize = 4;
 // CRC-16/XMODEM
 uint16_t crc16(const uint8_t *data, size_t size);
 
+// The first byte of a message with settings
+constexpr uint8_t kSettingsMessage = 0x07;
+
 // What every message begins with, after its first byte
+void startMessage(uint8_t first, uint8_t *frame);
 bool looksLikeCommand(const uint8_t *frame);
 
 // Fills in the 17 frames that write these settings. Returns false when they can't be

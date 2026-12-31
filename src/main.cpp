@@ -46,9 +46,11 @@ FilterDraft filterDraft;
 
 uint64_t now() { return static_cast<uint64_t>(esp_timer_get_time()); }
 
+void applyGate() { can.allow(gate.mayRead(), gate.writeUntilUs()); }
+
 void closeGate() {
     gate.close();
-    can.allowSendingUntil(0);
+    applyGate();
 }
 
 CommandResult setPermission(const Command &command, uint32_t client) {
@@ -69,29 +71,27 @@ CommandResult setPermission(const Command &command, uint32_t client) {
             : gate.allowWriting(client, command.seconds, rateProven, now());
 
     if (result == CommandResult::Ok) {
-        can.allowSendingUntil(gate.openUntilUs());
+        applyGate();
     }
 
     return result;
 }
 
 // Ok means that the answer comes later, from sendControllerAnswer().
-CommandResult askController(ControllerRequest::Kind kind, const Command &command,
-                            uint32_t client) {
-    const bool changes = kind == ControllerRequest::Kind::Write ||
-                         kind == ControllerRequest::Kind::Restart;
+CommandResult askController(const Command &command, uint32_t client) {
+    const CommandResult allowed = gate.check(command.kind, client, now());
 
-    if (!(changes ? gate.mayWrite(now()) : gate.mayRead(now()))) {
-        return CommandResult::NeedsButton;
+    if (allowed != CommandResult::Ok) {
+        return allowed;
     }
 
-    if (kind == ControllerRequest::Kind::Read &&
+    if (command.kind == CommandKind::ReadSettings &&
         ble.packetSize() < kAnswerStart + kSettingsSize) {
         return CommandResult::MtuTooSmall;
     }
 
     ControllerRequest request;
-    request.kind = kind;
+    request.kind = command.kind;
     request.client = client;
     request.liveKind = command.liveKind;
     memcpy(request.settings, command.settings, kSettingsSize);
@@ -104,7 +104,7 @@ CommandResult execute(const Command &command, uint32_t client) {
         case CommandKind::Version:
             return CommandResult::Ok;
         case CommandKind::SetBitrate: {
-            if (gate.mayRead(now())) {
+            if (gate.mayRead()) {
                 return CommandResult::Busy;
             }
 
@@ -162,52 +162,35 @@ CommandResult execute(const Command &command, uint32_t client) {
             return CommandResult::Ok;
         }
         case CommandKind::ReadSettings:
-            return askController(ControllerRequest::Kind::Read, command, client);
         case CommandKind::ReadLive:
-            return askController(ControllerRequest::Kind::Live, command, client);
         case CommandKind::WriteSettings:
-            return askController(ControllerRequest::Kind::Write, command, client);
         case CommandKind::Restart:
-            return askController(ControllerRequest::Kind::Restart, command, client);
+            return askController(command, client);
     }
 
     return CommandResult::UnknownCommand;
 }
 
-bool isForController(CommandKind kind) {
-    return kind == CommandKind::ReadSettings || kind == CommandKind::ReadLive ||
-           kind == CommandKind::WriteSettings || kind == CommandKind::Restart;
-}
-
-CommandKind commandOf(ControllerRequest::Kind kind) {
-    switch (kind) {
-        case ControllerRequest::Kind::Read:
-            return CommandKind::ReadSettings;
-        case ControllerRequest::Kind::Live:
-            return CommandKind::ReadLive;
-        case ControllerRequest::Kind::Write:
-            return CommandKind::WriteSettings;
-        case ControllerRequest::Kind::Restart:
-            break;
-    }
-
-    return CommandKind::Restart;
-}
+static_assert(kAnswerStart + kLiveSize <= 20, "Must fit into the smallest MTU");
 
 void sendControllerAnswer() {
-    ControllerAnswer answer;
+    static ControllerAnswer answer;
+    static bool isWaiting = false;
+    isWaiting = can.takeAnswer(answer) || isWaiting;
 
     // Not for a client that didn't ask
-    if (!can.takeAnswer(answer) || answer.client != ble.client()) {
+    if (!isWaiting || answer.client != ble.client()) {
+        isWaiting = false;
         return;
     }
 
     uint8_t out[kAnswerStart + sizeof(answer.data)];
     ByteWriter writer(out);
-    encodeAnswer(static_cast<uint8_t>(commandOf(answer.kind)), answer.result,
-                 kVersion, writer);
+    encodeAnswer(static_cast<uint8_t>(answer.kind), answer.result, kVersion,
+                 writer);
     memcpy(out + kAnswerStart, answer.data, answer.size);
-    ble.answer(out, kAnswerStart + answer.size);
+    // Without a free buffer, the next loop tries again.
+    isWaiting = !ble.answer(out, kAnswerStart + answer.size);
 }
 
 // Returns true when there was a command.
@@ -234,7 +217,7 @@ bool handleCommand() {
         }
     }
 
-    uint8_t answer[kMaxAnswerSize];
+    uint8_t answer[kVersionAnswerSize];
     ByteWriter writer(answer);
     encodeAnswer(raw.length > 0 ? raw.data[0] : 0, result, kVersion, writer);
     ble.answer(answer, writer.size());
@@ -368,7 +351,7 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
     led.setConnected(ble.client() != 0);
     // Already while the button is held, to show that it was long enough
     led.setPairing(button.heldLong() || ble.pairingOpen());
-    led.setArmed(gate.mayWrite(nowUs));
+    led.setMayWrite(gate.mayWrite(nowUs));
     // It is closed for a moment when the bit rate changes.
     static uint64_t runningUs = 0;
     runningUs = stats.state == BusState::Running ? nowUs : runningUs;
@@ -384,7 +367,7 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
 void publishStatus(const CanStats &stats, uint64_t nowUs) {
     Status status;
     status.streaming = stream.active();
-    status.maySend = gate.mayRead(nowUs);
+    status.maySend = gate.mayRead();
     status.secondsToWrite = gate.secondsToWrite(nowUs);
     status.mtuTooSmall =
         ble.client() != 0 && ble.packetSize() < FrameStream::kMinPacketSize;
@@ -415,13 +398,9 @@ void handleButton(uint64_t nowUs) {
         case Press::None:
             return;
         case Press::Short:
-            gate.buttonPressed(nowUs);
-
             // A press opens nothing. It only allows the command that does.
-            if (!gate.mayRead(nowUs)) {
-                can.allowSendingUntil(0);
-            }
-
+            gate.buttonPressed(nowUs);
+            applyGate();
             return;
         case Press::Long:
             closeGate();
@@ -483,10 +462,12 @@ void loop() {
     sendControllerAnswer();
     const CanStats stats = can.stats();
 
-    if (stats.busOffCount != busOffCount) {
-        busOffCount = stats.busOffCount;
+    // The command to clear begins again with 0.
+    if (stats.busOffCount > busOffCount) {
         closeGate();
     }
+
+    busOffCount = stats.busOffCount;
 
     sendFrames();
     printConnection();

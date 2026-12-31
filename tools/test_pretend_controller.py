@@ -80,11 +80,30 @@ class ControllerTest(unittest.TestCase):
     def test_dangerous_requests_are_shown(self):
         self.send([bytes.fromhex("0655aaaa00000000")])
         self.send([bytes.fromhex("0955aaaa00550000"), bytes.fromhex("000a550000000000")])
-        self.assertEqual(sum(x.startswith("!!!") for x in self.said), 3)
+        self.assertEqual(
+            {"DANGEROUS", "REMOTE", "STORES"},
+            {x.split()[1] for x in self.said if x.startswith("!!!")} - {"WRONG"},
+        )
+
+    def test_a_wrong_live_request_is_shown(self):
+        first, second = recorded("kRecordedLiveRequest")
+        self.send([first, second])
+        self.assertFalse(any("!!!" in x for x in self.said))
+        self.send([first, second[:7] + b"\0"])
+        self.assertIn("WRONG CHECKSUM", "".join(self.said))
+        # The next message is taken as the rest of this one, but not after half a second.
+        self.send([first, first])
+        self.assertIn("WRONG CALIBRATION", "".join(self.said))
+        self.send([first])
+        self.now += 0.6
+        self.assertEqual(len(self.read()), 17)
 
     def test_parse(self):
         self.assertEqual(pretend.parse(b"t3ff20102"), (0x3FF, b"\x01\x02"))
         self.assertEqual(pretend.parse(b"T1026102220102"), (None, b""))
+
+        for damaged in [b"", b"t3f", b"t3ff201", b"t3ff2010", b"t3ff9", b"#", b"tzzz0"]:
+            self.assertIsNone(pretend.parse(damaged), damaged)
 
 
 if __name__ == "__main__":

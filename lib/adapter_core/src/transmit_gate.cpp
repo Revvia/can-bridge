@@ -17,8 +17,15 @@ void TransmitGate::buttonPressed(uint64_t nowUs) {
 
 CommandResult TransmitGate::allowReading(uint32_t client, bool rateProven,
                                          uint64_t nowUs) {
-    const CommandResult result = usePress(client, rateProven, nowUs);
-    reading_ = reading_ || result == CommandResult::Ok;
+    // Only takes something away, so it needs no press.
+    const CommandResult result = client != 0 && client == client_ && mayRead()
+                                     ? CommandResult::Ok
+                                     : usePress(client, rateProven, nowUs);
+
+    if (result == CommandResult::Ok) {
+        reading_ = true;
+        writeUntilUs_ = 0;
+    }
 
     return result;
 }
@@ -32,10 +39,19 @@ CommandResult TransmitGate::allowWriting(uint32_t client, uint8_t seconds,
     const CommandResult result = usePress(client, rateProven, nowUs);
 
     if (result == CommandResult::Ok) {
+        reading_ = true;
         writeUntilUs_ = nowUs + seconds * 1000000ULL;
     }
 
     return result;
+}
+
+CommandResult TransmitGate::check(CommandKind kind, uint32_t client,
+                                  uint64_t nowUs) const {
+    const bool allowed = changesController(kind) ? mayWrite(nowUs) : mayRead();
+
+    return allowed && client == client_ ? CommandResult::Ok
+                                        : CommandResult::NeedsButton;
 }
 
 CommandResult TransmitGate::usePress(uint32_t client, bool rateProven,

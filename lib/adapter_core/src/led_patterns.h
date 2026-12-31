@@ -29,7 +29,7 @@ public:
 
     // Only a client that is allowed to do something counts as connected.
     void setConnected(bool connected) { connected_ = connected; }
-    void setArmed(bool armed) { armed_ = armed; }
+    void setMayWrite(bool mayWrite) { mayWrite_ = mayWrite; }
     void setBroken(bool broken) { broken_ = broken; }
     void setPairing(bool pairing) { pairing_ = pairing; }
 
@@ -45,7 +45,7 @@ public:
 
 private:
     bool connected_ = false;
-    bool armed_ = false;
+    bool mayWrite_ = false;
     bool broken_ = false;
     bool pairing_ = false;
     uint64_t receivingUntilUs_ = 0;

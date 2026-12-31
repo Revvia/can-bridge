@@ -136,13 +136,15 @@ bool BleLink::sendFrames(const uint8_t *data, size_t size) {
            frames_->notify(data, size, connection);
 }
 
-void BleLink::answer(const uint8_t *data, size_t size) {
+bool BleLink::answer(const uint8_t *data, size_t size) {
     const uint16_t connection = guard_.link();
 
-    if (connection != PairingGuard::kNoLink && answersWanted_ &&
-        client() != 0) {
-        command_->notify(data, size, connection);
+    if (connection == PairingGuard::kNoLink || !answersWanted_ ||
+        client() == 0) {
+        return true;
     }
+
+    return command_->notify(data, size, connection);
 }
 
 void BleLink::publishStatus(const uint8_t (&data)[kStatusSize]) {

@@ -117,21 +117,21 @@ void errors_blink_three_times() {
     TEST_ASSERT_EQUAL('B', name(led.at(33000 * kMs)));
 }
 
-void armed_blinks_twice() {
+void blinks_twice_while_writing_is_allowed() {
     LedPatterns led;
-    led.setArmed(true);
+    led.setMayWrite(true);
     TEST_ASSERT_EQUAL_STRING("P.P.......P.P.......", show(led, 20).c_str());
 }
 
 void every_sent_frame_shows_but_not_too_fast() {
     LedPatterns led;
     led.setConnected(true);
-    led.setArmed(true);
+    led.setMayWrite(true);
     led.sent(30000 * kMs);
     TEST_ASSERT_EQUAL_STRING("OOOO..", show(led, 6).c_str());
 
     LedPatterns busy;
-    busy.setArmed(true);
+    busy.setMayWrite(true);
     TEST_ASSERT_EQUAL_STRING(
         "OOOO..OOOO..",
         show(busy, 12, [&](uint64_t now) { busy.sent(now); }).c_str());
@@ -212,7 +212,7 @@ void never_brighter_than_the_limit() {
     uint8_t brightest = 0;
 
     for (uint64_t ms = 1000; ms < 20000; ms += 7) {
-        led.setArmed(ms > 6000 && ms < 9000);
+        led.setMayWrite(ms > 6000 && ms < 9000);
         led.setConnected(ms > 4000);
         led.setPairing(ms > 12000 && ms < 14000);
         led.setBroken(ms > 15000 && ms < 17000);
@@ -240,7 +240,7 @@ int main() {
     RUN_TEST(receiving_flickers_at_the_same_speed_on_a_busy_bus);
     RUN_TEST(receiving_ends_after_the_last_frame);
     RUN_TEST(errors_blink_three_times);
-    RUN_TEST(armed_blinks_twice);
+    RUN_TEST(blinks_twice_while_writing_is_allowed);
     RUN_TEST(every_sent_frame_shows_but_not_too_fast);
     RUN_TEST(broken_hardware_is_long_red);
     RUN_TEST(pairing_blinks_evenly_and_comes_first);

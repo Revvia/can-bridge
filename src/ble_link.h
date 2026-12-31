@@ -63,7 +63,8 @@ public:
 
     // Returns false when it could not be queued. Try again later.
     bool sendFrames(const uint8_t *data, size_t size);
-    void answer(const uint8_t *data, size_t size);
+    // Returns false when there was no room to send it. Nobody listening is fine.
+    bool answer(const uint8_t *data, size_t size);
     void publishStatus(const uint8_t (&data)[kStatusSize]);
 
 private:

@@ -30,10 +30,9 @@ struct Version {
 
 // Every answer begins with the command and the result.
 constexpr size_t kAnswerStart = 2;
-// The longest answer except for settings, which is the one with the version. New fields
-// only go to the end.
-constexpr size_t kMaxAnswerSize = 14;
-static_assert(kMaxAnswerSize <= 20, "Must fit into the smallest MTU");
+// The answer with the version. New fields only go to the end.
+constexpr size_t kVersionAnswerSize = 14;
+static_assert(kVersionAnswerSize <= 20, "Must fit into the smallest MTU");
 
 // Answers the command that began with this byte. Only a successful version command
 // gets the version.

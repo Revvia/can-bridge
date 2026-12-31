@@ -76,7 +76,7 @@ Color LedPatterns::at(uint64_t nowUs) const {
         return blinks(nowMs, 3, 1500) ? kRed : kOff;
     }
 
-    if (armed_) {
+    if (mayWrite_) {
         return blinks(nowMs, 2, 1000) ? kPurple : kOff;
     }
 

@@ -118,6 +118,8 @@ bool CanBus::ask(const ControllerRequest &request) {
     asked_ = true;
     hasRequest_ = true;
     request_ = request;
+    // That was about the one before.
+    cancel_ = false;
 
     return true;
 }
@@ -155,9 +157,11 @@ void CanBus::setFilter(const IdFilter &filter) {
     stats_.filterSize = static_cast<uint8_t>(filter.size());
 }
 
-void CanBus::allowSendingUntil(uint64_t timeUs) {
+void CanBus::allow(bool sending, uint64_t writeUntilUs) {
     std::lock_guard<std::mutex> guard(mutex_);
-    sendingUntilUs_ = timeUs;
+    sendingAllowed_ = sending;
+    writeUntilUs_ = writeUntilUs;
+    cancel_ = cancel_ || !sending;
 }
 
 void CanBus::run(void *self) {
@@ -175,12 +179,13 @@ bool CanBus::mayBeNormal(uint64_t nowUs) {
     {
         std::lock_guard<std::mutex> guard(mutex_);
 
-        if (nowUs >= sendingUntilUs_) {
+        if (!sendingAllowed_) {
             return false;
         }
     }
 
-    return !detector_.active() && (normal_ || proof_.valid(nowUs));
+    return bitrateKbit_ == ControllerTalk::kBitrateKbit && !detector_.active() &&
+           (normal_ || proof_.valid(nowUs));
 }
 
 void CanBus::step() {
@@ -231,7 +236,7 @@ bool CanBus::handleRequests(uint64_t nowUs) {
 
         {
             std::lock_guard<std::mutex> guard(mutex_);
-            sendingUntilUs_ = 0;
+            sendingAllowed_ = false;
         }
 
         if (request.kind == Request::Kind::Detect) {
@@ -256,6 +261,12 @@ void CanBus::talk(uint64_t nowUs) {
             hasRequest_ = false;
             talk_.begin(request_, nowUs);
         }
+
+        if (cancel_ || (changesController(talk_.kind()) && nowUs >= writeUntilUs_)) {
+            talk_.cancel(nowUs);
+        }
+
+        cancel_ = false;
     }
 
     talk_.update(nowUs);
@@ -295,6 +306,8 @@ void CanBus::transmit(const uint8_t (&data)[8]) {
     if (twai_transmit(&message, 0) == ESP_OK) {
         sending_ = true;
         sendingFrame_ = frame;
+    } else {
+        talk_.notSent(now());
     }
 }
 
@@ -309,7 +322,7 @@ void CanBus::checkSent() {
     sending_ = false;
     record(sendingFrame_, true);
 
-    if (talk_.changesController()) {
+    if (talk_.busy() && changesController(talk_.kind())) {
         std::lock_guard<std::mutex> guard(mutex_);
         stats_.sentChanges += 1;
     }
@@ -377,7 +390,7 @@ void CanBus::checkDriver(uint64_t nowUs) {
             std::lock_guard<std::mutex> guard(mutex_);
             stats_.busOffCount += 1;
             // Continues by listening only.
-            sendingUntilUs_ = 0;
+            sendingAllowed_ = false;
         }
 
         close(BusState::BusOff);
@@ -479,7 +492,9 @@ void CanBus::close(BusState reason) {
         twai_message_t message;
 
         while (twai_receive(&message, 0) == ESP_OK) {
-            record(toFrame(message), false);
+            const CanFrame frame = toFrame(message);
+            record(frame, false);
+            talk_.received(frame, now());
         }
 
         twai_status_info_t info = {};

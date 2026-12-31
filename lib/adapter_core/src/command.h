@@ -28,6 +28,17 @@ enum class CommandKind : uint8_t {
     Restart = 0x13,
 };
 
+// The controller has to answer these.
+constexpr bool isForController(CommandKind kind) {
+    return kind == CommandKind::ReadSettings || kind == CommandKind::ReadLive ||
+           kind == CommandKind::WriteSettings || kind == CommandKind::Restart;
+}
+
+// These change what the controller has or does.
+constexpr bool changesController(CommandKind kind) {
+    return kind == CommandKind::WriteSettings || kind == CommandKind::Restart;
+}
+
 // The second byte of the answer
 enum class CommandResult : uint8_t {
     Ok = 0,
@@ -35,7 +46,7 @@ enum class CommandResult : uint8_t {
     BadLength = 2,
     BadValue = 3,
     Busy = 4,
-    NothingAllowed = 5,
+    // 5 was "nothing may be sent" in version 1. Never use it for something else.
     NeedsButton = 6,
     RateNotProven = 7,
     BadFilter = 8,

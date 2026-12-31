@@ -10,7 +10,7 @@ namespace {
 
 constexpr uint64_t kSecond = 1000000;
 
-using Kind = ControllerRequest::Kind;
+using Kind = CommandKind;
 
 void answer(const uint8_t (&data)[8]) {
     twai_message_t message = {false, false, false, 0x3fe, 8, {}};
@@ -90,8 +90,8 @@ struct Fixture {
         }
     }
 
-    void allow(uint64_t us = 60 * kSecond) {
-        can.allowSendingUntil(hardware.nowUs + us);
+    void allow(uint64_t writingUs = 60 * kSecond) {
+        can.allow(true, hardware.nowUs + writingUs);
     }
 
     ControllerAnswer expect(CommandResult result) {
@@ -234,25 +234,19 @@ void a_search_never_sends() {
     f.run(20000);
     TEST_ASSERT_TRUE(f.can.stats().detecting);
     // It is found within this time, but the first rates are wrong.
-    f.allow(1500000);
+    f.allow();
     f.run(1500000);
     TEST_ASSERT_TRUE(f.can.stats().detecting);
     TEST_ASSERT_FALSE(f.drove);
 }
 
-void sending_ends_by_itself_and_at_once() {
+void sending_ends_at_once() {
     Fixture f;
-    f.run(kSecond);
-    f.allow(500000);
-    f.run(499000);
-    TEST_ASSERT_TRUE(hardware.controllerDrivesBus);
-    f.run(3000);
-    TEST_ASSERT_FALSE(hardware.controllerDrivesBus);
     f.run(kSecond);
     f.allow();
     f.run(100000);
     TEST_ASSERT_TRUE(hardware.controllerDrivesBus);
-    f.can.allowSendingUntil(0);
+    f.can.allow(false, 0);
     f.run(2000);
     TEST_ASSERT_FALSE(hardware.controllerDrivesBus);
 }
@@ -274,14 +268,14 @@ void bus_off_ends_sending() {
 void does_not_send_while_the_bus_is_not_open_for_it() {
     Fixture f;
     f.run(kSecond);
-    TEST_ASSERT_TRUE(f.can.ask(requestFor(Kind::Read)));
+    TEST_ASSERT_TRUE(f.can.ask(requestFor(Kind::ReadSettings)));
     // One at a time
-    TEST_ASSERT_FALSE(f.can.ask(requestFor(Kind::Read)));
+    TEST_ASSERT_FALSE(f.can.ask(requestFor(Kind::ReadSettings)));
     f.run(ControllerTalk::kOpenUs + 10000);
     TEST_ASSERT_FALSE(f.drove);
     TEST_ASSERT_EQUAL(0, hardware.sent.size());
     f.expect(CommandResult::NotSent);
-    TEST_ASSERT_TRUE(f.can.ask(requestFor(Kind::Read)));
+    TEST_ASSERT_TRUE(f.can.ask(requestFor(Kind::ReadSettings)));
 }
 
 void talks_to_a_controller() {
@@ -293,7 +287,7 @@ void talks_to_a_controller() {
     f.can.setFilter(filter);
     f.allow();
     // Right after it was allowed, when the bus isn't open yet
-    f.can.ask(requestFor(Kind::Read));
+    f.can.ask(requestFor(Kind::ReadSettings));
     f.run(100000);
     ControllerAnswer answer = f.expect(CommandResult::Ok);
     TEST_ASSERT_EQUAL(kSettingsSize, answer.size);
@@ -313,12 +307,12 @@ void talks_to_a_controller() {
     TEST_ASSERT_EQUAL(8, recorded.dlc);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(message.data, recorded.data, 8);
 
-    f.can.ask(requestFor(Kind::Live));
+    f.can.ask(requestFor(Kind::ReadLive));
     f.run(100000);
     TEST_ASSERT_EQUAL(kLiveSize, f.expect(CommandResult::Ok).size);
     TEST_ASSERT_EQUAL(0, f.can.stats().sentChanges);
 
-    f.can.ask(requestFor(Kind::Write));
+    f.can.ask(requestFor(Kind::WriteSettings));
     f.run(200000);
     f.expect(CommandResult::Ok);
     TEST_ASSERT_EQUAL(17, f.can.stats().sentChanges);
@@ -344,10 +338,10 @@ void a_frame_that_nobody_confirms_does_not_stay_on_the_bus() {
     f.run(100000);
     hardware.confirms = false;
     const int installs = hardware.installs;
-    f.can.ask(requestFor(Kind::Live));
+    f.can.ask(requestFor(Kind::ReadLive));
     f.run(1000);
     f.expect(CommandResult::ReadFirst);
-    f.can.ask(requestFor(Kind::Read));
+    f.can.ask(requestFor(Kind::ReadSettings));
     f.run(ControllerTalk::kFrameUs - 10000);
     TEST_ASSERT_EQUAL(1, hardware.sent.size());
     f.run(40000);
@@ -357,7 +351,7 @@ void a_frame_that_nobody_confirms_does_not_stay_on_the_bus() {
     TEST_ASSERT_EQUAL(0, f.can.stats().sent);
     // It can try again after proving the bit rate again.
     hardware.confirms = true;
-    f.can.ask(requestFor(Kind::Read));
+    f.can.ask(requestFor(Kind::ReadSettings));
     f.run(200000);
     f.expect(CommandResult::Ok);
 }
@@ -366,22 +360,93 @@ void losing_the_permission_ends_a_request() {
     Fixture f;
     f.run(kSecond);
     f.allow();
-    f.can.ask(requestFor(Kind::Read));
+    f.can.ask(requestFor(Kind::ReadSettings));
     f.run(200000);
     f.expect(CommandResult::Ok);
     hardware.onSent = nullptr;
-    f.can.ask(requestFor(Kind::Write));
+    f.can.ask(requestFor(Kind::WriteSettings));
 
     while (hardware.sent.size() < 6) {
         f.run(1000);
     }
 
-    f.can.allowSendingUntil(0);
+    f.can.allow(false, 0);
     f.run(3000);
     TEST_ASSERT_FALSE(hardware.controllerDrivesBus);
     f.expect(CommandResult::NotSent);
     f.run(kSecond);
     TEST_ASSERT_LESS_THAN(8, hardware.sent.size());
+}
+
+// A write waits after one that was refused.
+struct WaitingWrite : Fixture {
+    WaitingWrite() {
+        run(kSecond);
+        allow();
+        can.ask(requestFor(Kind::ReadSettings));
+        run(200000);
+        expect(CommandResult::Ok);
+        hardware.onSent = [](const twai_message_t &) {
+            if (hardware.sent.size() == 18) {
+                answer({0xaa});
+            }
+        };
+        can.ask(requestFor(Kind::WriteSettings));
+        run(100000);
+        expect(CommandResult::Refused);
+        can.ask(requestFor(Kind::WriteSettings));
+        run(1000);
+        TEST_ASSERT_EQUAL(18, hardware.sent.size());
+    }
+};
+
+void a_waiting_write_ends_with_its_permission() {
+    {
+        WaitingWrite f;
+        // Both before the task notices anything
+        f.can.allow(false, 0);
+        f.can.allow(true, 0);
+        f.run(1000);
+        f.expect(CommandResult::NotSent);
+        f.run(3 * kSecond);
+        TEST_ASSERT_EQUAL(18, hardware.sent.size());
+    }
+    {
+        WaitingWrite f;
+        f.allow(100000);
+        f.run(3 * kSecond);
+        f.expect(CommandResult::NotSent);
+        TEST_ASSERT_EQUAL(18, hardware.sent.size());
+    }
+    {
+        // Otherwise it goes on.
+        WaitingWrite f;
+        f.run(3 * kSecond);
+        TEST_ASSERT_EQUAL(18 + 17, hardware.sent.size());
+    }
+}
+
+void a_write_that_began_goes_on() {
+    WaitingWrite f;
+
+    while (hardware.sent.size() < 20) {
+        f.run(1000);
+    }
+
+    f.allow(0);
+    f.run(100000);
+    TEST_ASSERT_EQUAL(18 + 17, hardware.sent.size());
+}
+
+void a_frame_that_the_driver_refuses_is_reported() {
+    Fixture f;
+    f.run(kSecond);
+    f.allow();
+    f.run(100000);
+    hardware.refusesFrames = true;
+    f.can.ask(requestFor(Kind::ReadSettings));
+    f.run(3000);
+    f.expect(CommandResult::NotSent);
 }
 
 void records_exactly_what_was_on_the_bus() {
@@ -544,12 +609,15 @@ int main() {
     RUN_TEST(opens_for_sending_only_with_a_proven_rate);
     RUN_TEST(changing_the_rate_ends_sending);
     RUN_TEST(a_search_never_sends);
-    RUN_TEST(sending_ends_by_itself_and_at_once);
+    RUN_TEST(sending_ends_at_once);
     RUN_TEST(bus_off_ends_sending);
     RUN_TEST(does_not_send_while_the_bus_is_not_open_for_it);
     RUN_TEST(talks_to_a_controller);
     RUN_TEST(a_frame_that_nobody_confirms_does_not_stay_on_the_bus);
     RUN_TEST(losing_the_permission_ends_a_request);
+    RUN_TEST(a_waiting_write_ends_with_its_permission);
+    RUN_TEST(a_write_that_began_goes_on);
+    RUN_TEST(a_frame_that_the_driver_refuses_is_reported);
     RUN_TEST(records_exactly_what_was_on_the_bus);
     RUN_TEST(counts_every_loss_once);
     RUN_TEST(filter_can_leave_out_what_is_listed);

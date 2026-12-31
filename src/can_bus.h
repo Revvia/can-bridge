@@ -72,10 +72,12 @@ public:
     // bit rate still sees every frame.
     void setFilter(const IdFilter &filter);
 
-    // The bus is only opened for sending until this time, and only when the bit
-    // rate is proven. The CAN task closes it then without being told. 0 closes it
-    // now. Changing the bit rate also ends this.
-    void allowSendingUntil(uint64_t timeUs);
+    // The bus is only opened for sending while that is allowed, and only when the bit
+    // rate is proven. Changing the bit rate and bus-off also end it. A write or a
+    // restart can wait, and must have begun before writeUntilUs. What has begun may go
+    // on after that, because half of a write is worse. When nothing is allowed, a
+    // waiting request ends, also when something is allowed again right after that.
+    void allow(bool sending, uint64_t writeUntilUs);
 
     // The only way to send. The caller checks whether the client may do this. Frames
     // are only made in ControllerTalk, and always have its ID. Returns false when
@@ -113,7 +115,10 @@ private:
     // Shared, protected by mutex_
     std::mutex mutex_;
     CanStats stats_;
-    uint64_t sendingUntilUs_ = 0;
+    bool sendingAllowed_ = false;
+    uint64_t writeUntilUs_ = 0;
+    // A waiting request has to end.
+    bool cancel_ = false;
     IdFilter filter_;
     // Set until the task takes it
     bool hasRequest_ = false;

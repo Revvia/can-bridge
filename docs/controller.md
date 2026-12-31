@@ -6,7 +6,7 @@ bit rates.
 
 This was recorded on a Sondors Metacycle in December 2026, while the usual blue adapter
 read, wrote and restarted its controller. `test/recorded.h` has some of these messages, and
-the tests compare every byte. This firmware itself hasn't talked to a real controller yet.
+the tests compare every byte.
 
 The controller uses 250 kbit/s. The adapter asks with the standard ID `3FF`, and the
 controller answers with `3FE`. All frames have 8 bytes. They have no numbers, so a lost one
@@ -20,10 +20,21 @@ is only noticed by the checksum or by the time.
 | `02 55 AA AA 00 AA 00 00`: restart | 1 | `02 55` |
 
 **Other first bytes are dangerous.** `06` starts a firmware update. `01` turns off the
-throttle until the next restart. In the request for live values, `55` as the sixth byte is remote
-control and can turn the motor, and `55` as the eleventh stores the calibration. This firmware never makes any
-of them. It also refuses settings that have `55 AA AA` where a command would have it, in
+throttle until the next restart. In the request for live values, `55` as the sixth byte is
+remote control and can turn the motor, and `55` as the eleventh stores the calibration. This
+firmware never makes any of them. It also refuses settings that have `55 AA AA` where a command would have it, in
 case the controller misses the first frame.
+
+**An unfinished message is dangerous, too.** After the first frame of `07` or `09`, the
+controller takes everything on `3FF` as the rest of it, for half a second. When it missed the
+second frame of `09`, it would use the next message as its calibration, and measure a wrong
+voltage and current. So the adapter is quiet for 0.8 seconds after one of these failed.
+
+The blue adapter also sends `55 55 AA AA` and 4 more bytes after it got the settings. The
+controller ignores that, and this adapter doesn't send it.
+
+The adapter only sends after it heard 50 frames without an error, so it can't be used with a
+controller that never sends anything by itself.
 
 ## The settings
 
@@ -32,7 +43,10 @@ settings, their CRC-16/XMODEM with the low byte first, and 3 zeros.
 
 The settings are almost the ones of
 [the serial protocol](https://metacyclopedia.github.io/serial-protocol/), in the same
-order, but values with 16 bits have the low byte first here. Counting from 0:
+order, but pairs of bytes are the other way around here. These are all values with 16 bits,
+and also **the ports,** whose function comes first here. The pairs begin at 2, 4, 7, 9, 11, 17,
+22, 24, 26, 34, 39, 41, 43, 52, 54, 56, 61, 63, 65, every second one from 68 to 82 and from 85
+to 99, 108 and 110, counting from 0. The rest is different:
 
 | Bytes | |
 | --- | --- |
@@ -47,20 +61,19 @@ the adapter always writes the calibration that it read before.
 - `55` after a write only says that the checksum was right. The controller stores the
   settings after that, and reading gives back what was written, stored or not, until it is
   restarted.
-- When a frame of a write is missing, it doesn't answer. For half a second, it takes
-  everything on `3FF` as a part of the settings. So the adapter is quiet for 0.8 seconds
-  after a write that failed.
+- When a frame of a write is missing, it doesn't answer and stores nothing.
 
 ## Live values
 
 The second frame of the request is the kind, the weak flux calibration, `AA`, the
-calibration of the voltage and of the current with the high byte first, and a checksum. **The controller
-uses this calibration at once.** With zeros, it measures 0 V. That is why a program can't
-choose it.
+calibration of the voltage and of the current with the high byte first, and a checksum.
+**The controller uses this calibration at once.** With zeros, it measures 0 V. That is why a
+program can't choose it.
 
 The checksum is `DC`, combined by XOR with the 11 bytes after the first `AA AA`.
 
-The answer has `09 55 AA AA` and 3 bytes without a meaning, then these 17, with the high byte first:
+The answer has `09 55 AA AA` and 3 bytes without a meaning, then these 17, with the high byte
+first:
 
 | Offset | Size | |
 | --- | --- | --- |

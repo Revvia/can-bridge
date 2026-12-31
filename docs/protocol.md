@@ -48,7 +48,7 @@ command and wait for its answer before the next.
 | `03`, history (1 byte) | Start the frames. History 0 begins now, 1 begins with the oldest frame in memory. |
 | `04` | Stop the frames. Recording into memory continues. |
 | `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. |
-| `06`, mode (1 byte), seconds (1 byte) | What may be sent. Mode 0 with 0 seconds: nothing, the adapter only listens. Mode 2 with 0 seconds: reading, until this phone disconnects. Mode 1 with 1 to 60 seconds: also writing, for this long. Modes 1 and 2 need [a press on the button](#allowing-to-send). |
+| `06`, mode (1 byte), seconds (1 byte) | What may be sent. Mode 0 with 0 seconds: nothing, the adapter only listens. Mode 2 with 0 seconds: only reading, until this phone disconnects. Mode 1 with 1 to 60 seconds: also writing, for this long. They need [a press on the button](#allowing-to-send). |
 | `07` | Record all IDs. This also ends a filter that was only begun. |
 | `08`, mode (1 byte) | Begin a filter. Mode 0 records only the listed IDs, mode 1 records all except the listed IDs. |
 | `09`, type (1 byte), first ID (4 bytes), last ID (4 bytes) | Add a range to the filter that was begun, up to 32. Type 0 is standard, 1 is extended. Both IDs belong to the range. A single ID is a range with the same ID twice. |
@@ -65,22 +65,22 @@ The answer is the first byte of the command with `80` added, then a result:
 | 0 | Ok |
 | 1 | Unknown command |
 | 2 | Wrong length |
-| 3 | Wrong value |
+| 3 | Wrong value. For settings: the checksum is wrong, all of them are 0, or a frame of them would look like [a command](controller.md). |
 | 4 | Busy, or the bit rate can't change while sending is allowed |
 | 5 | Nothing may be sent. Only version 1 answers this. |
 | 6 | The button must be pressed first |
 | 7 | The bit rate isn't proven: too few frames without errors just now. Or it isn't 250 kbit/s, the only one that Votol controllers have. |
 | 8 | The filter wasn't begun, is full, has another number of ranges, or is an empty list of the only IDs to record. Begin again. |
-| 9 | The controller didn't answer. After a write, it isn't known whether it stored the settings: read them. |
+| 9 | The controller didn't answer. After a write, it isn't known whether it stored the settings: read them. After a restart, it isn't known whether it did that. |
 | 10 | The answer of the controller is damaged or incomplete |
 | 11 | The controller refused the settings, and stored nothing |
 | 12 | Read the settings first, in this connection. Or the calibration in them can't be right. |
 | 13 | Another adapter talks to the controller. Only one can do that at a time. |
-| 14 | The message didn't get onto the bus, so the controller did nothing |
+| 14 | The message didn't get onto the bus completely, so the controller did nothing. Or its permission ended before it began. |
 | 15 | The MTU is too small for the settings |
 
-A command that isn't ok changes nothing, except that result 8 throws away the filter that
-was begun. The one in use stays. A filter that was begun is also gone after
+A command that isn't ok changes nothing, with two exceptions: after result 9, the controller
+may have done it, and result 8 throws away the filter that was begun. The one in use stays. A filter that was begun is also gone after
 disconnecting; the one in use stays until the next start.
 
 The answer to a successful version command continues with the firmware version (3 bytes),
@@ -98,8 +98,14 @@ The adapter sends nothing until somebody presses its button:
    Before the press, the answer is result 6. Asking again every second is fine.
 
 Reading includes the settings and live values. It stays allowed until this phone
-disconnects. Writing needs a press of its own each time. While it is allowed, another
-press ends everything, reading too.
+disconnects, also after the time for writing. Writing needs a press of its own each time.
+
+**While writing is allowed, another press ends everything,** reading too. So write `06 02 00`
+as soon as you are done with writing. It ends only that, and needs no press while anything
+is allowed. Then the next press can be for the next write. Byte 43 of
+[the status](#status) says whether writing is still allowed.
+
+A write or a restart must begin in this time. What has begun is finished.
 
 While something is allowed, the adapter takes part in the bus: it also confirms the
 frames of others. Changing the bit rate then gives result 4.
@@ -108,8 +114,9 @@ frames of others. Changing the bit rate then gives result 4.
 
 These are for controllers that talk like the one in the Sondors Metacycle, at 250 kbit/s.
 [The controller's messages](controller.md) has what is on the bus. **Their answer only
-comes when the controller answered,** after at most 4 seconds. Until then, another one of
-them gets result 4. All other commands work in between.
+comes when the controller answered,** after at most 5 seconds. Until then, another one of
+them gets result 4. All other commands work in between. When no answer comes at all, take it
+as result 9.
 
 - **`10`, settings:** the answer is `90 00` and the 119 bytes
   [as the controller sends them](controller.md#the-settings). It needs an MTU of at least
@@ -117,15 +124,21 @@ them gets result 4. All other commands work in between.
 - **`11`, live values:** kind `00` begins with the voltage and current of the battery, `08`
   with the current of the motor's axes, `10` with their voltage. The answer is `91 00` and
   [17 bytes](controller.md#live-values). The controller also needs its own calibration in
-  this request. The adapter takes it from the settings that it read, so read those first.
+  this request. The adapter takes it from the settings that it read, so read those first,
+  and again after a write with result 9.
 - **`12`, write:** the settings in the same order, then their CRC-16/XMODEM with the low
   byte first. It has to be one write, so it also needs an MTU of at least 125. The adapter
-  only begins when it has everything, so a lost connection can't leave half of it behind.
-  `92 00` means that the controller accepted them. It stores them after that, and only
-  uses some of them after a restart.
-- **`13`, restart:** the drive is off for about 4 seconds. The controller refuses while the
-  motor turns. In the first 3.5 seconds after a write, the result is 4, because the
-  controller may still be storing.
+  only begins when it has everything, and the controller ignores a write that isn't
+  complete. **Only write while the vehicle stands still: it turns the drive off.** `92 00`
+  means that the controller accepted the settings. It stores them after that, and only uses
+  some of them after a restart. Until then, reading gives back what was written, stored or
+  not. So only reading after a restart shows what was stored.
+- **`13`, restart:** the drive is off for about 4 seconds. `93 00` comes before that. Until
+  the controller is back, reading gives result 9 or 14. When the motor turns, the controller
+  does nothing and doesn't answer, so that is result 9, too.
+
+In the first 3.5 seconds after a write, `12` and `13` give result 4, because the controller
+may still be storing. The same is true after another adapter talked to it.
 
 There are no commands for remote control, for storing a calibration, or for a firmware
 update, and none that sends a frame of your choice.
@@ -188,7 +201,7 @@ the end. Notifications need an MTU of at least 47, but it can always be read.
 | Offset | Size | |
 | --- | --- | --- |
 | 0 | 1 | Format, 1 |
-| 1 | 1 | Bits: `01` frames are started, `02` sending is allowed, `04` the MTU is too small for frames, `08` finding the bit rate, `10` the hardware confirmed listen-only mode when the bus was opened, `20` an ID filter is on, `40` it records all except the listed IDs |
+| 1 | 1 | Bits: `01` frames are started, `02` something may be sent, at least for reading, `04` the MTU is too small for frames, `08` finding the bit rate, `10` the hardware confirmed listen-only mode when the bus was opened, `20` an ID filter is on, `40` it records all except the listed IDs |
 | 2 | 1 | Bus: 0 closed, 1 running, 2 bus-off |
 | 3 | 1 | Mode: 0 listen-only, 1 normal |
 | 4 | 2 | Bit rate in kbit/s |

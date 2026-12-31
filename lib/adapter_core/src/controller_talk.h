@@ -13,20 +13,19 @@ constexpr size_t kLiveSize = 17;
 // What a client can want from a Votol controller. There is nothing else, so a client
 // can't choose frames.
 struct ControllerRequest {
-    enum class Kind : uint8_t { Read, Live, Write, Restart };
-
-    Kind kind = Kind::Read;
+    // One that is for the controller
+    CommandKind kind = CommandKind::ReadSettings;
     // The number of the client that wants it
     uint32_t client = 0;
-    uint8_t liveKind = 0;                 // Live
-    uint8_t settings[kSettingsSize] = {};  // Write
+    uint8_t liveKind = 0;                  // ReadLive
+    uint8_t settings[kSettingsSize] = {};  // WriteSettings
 };
 
 struct ControllerAnswer {
     uint32_t client = 0;
-    ControllerRequest::Kind kind = ControllerRequest::Kind::Read;
+    CommandKind kind = CommandKind::ReadSettings;
     CommandResult result = CommandResult::Ok;
-    // For Read the settings, for Live what the controller measured
+    // For ReadSettings the settings, for ReadLive what the controller measured
     uint8_t size = 0;
     uint8_t data[kSettingsSize] = {};
 };
@@ -45,14 +44,16 @@ public:
 
     // For the bus to open, before the first frame
     static constexpr uint64_t kOpenUs = 1500000;
-    // For one frame to get onto the bus
+    // For one frame to get onto the bus, and for all of them
     static constexpr uint64_t kFrameUs = 150000;
+    static constexpr uint64_t kMessageUs = 600000;
     static constexpr uint64_t kAnswerUs = 300000;
     static constexpr uint64_t kBlockUs = 500000;
     static constexpr uint64_t kWriteAnswerUs = 1500000;
     // After the first frame of a write, like the usual blue adapter
     static constexpr uint64_t kGapUs = 3000;
-    // The controller takes everything within 0.5 s as a part of an unfinished write.
+    // The controller takes everything within 0.5 s as the rest of an unfinished message,
+    // even the calibration of a request for live data.
     static constexpr uint64_t kQuietUs = 800000;
     // It confirms a write before it stores it.
     static constexpr uint64_t kStoringUs = 3500000;
@@ -62,17 +63,25 @@ public:
     // Only when it isn't busy. An answer always follows.
     void begin(const ControllerRequest &request, uint64_t nowUs);
     bool busy() const { return phase_ != Phase::Idle; }
-    // What is sent now changes the controller or restarts it.
-    bool changesController() const;
+    // The kind of the request, while it is busy
+    CommandKind kind() const { return kind_; }
 
     // Returns true when this frame has to be sent now, with kRequestId. Then sent()
-    // must follow, or busClosed() when it can't be sent.
+    // must follow, or notSent() when it can't be sent.
     bool next(uint8_t (&frame)[8], uint64_t nowUs);
     void sent(uint64_t nowUs);
+    void notSent(uint64_t nowUs);
     // Every frame from the bus
     void received(const CanFrame &frame, uint64_t nowUs);
+    // Ends a request that hasn't begun. Half of one would only be worse.
+    void cancel(uint64_t nowUs);
     // Whatever was on its way is lost.
     void busClosed(uint64_t nowUs);
+    // The controller may have got a part of it.
+    bool begun() const {
+        return phase_ == Phase::Waiting ||
+               (phase_ == Phase::Sending && (position_ > 0 || onItsWay_));
+    }
     // Call this often. Ends what takes too long.
     void update(uint64_t nowUs);
 
@@ -86,10 +95,9 @@ private:
     void prepareLive(uint8_t kind);
     bool prepareWrite(const uint8_t (&settings)[kSettingsSize]);
     bool isLastFrame() const { return position_ + 1 == frames_; }
-    // The controller may have got a part of it.
-    bool begun() const {
-        return phase_ == Phase::Waiting ||
-               (phase_ == Phase::Sending && (position_ > 0 || onItsWay_));
+    // The controller may have got everything.
+    bool complete() const {
+        return phase_ == Phase::Waiting || (onItsWay_ && isLastFrame());
     }
     void collect(const CanFrame &frame, uint64_t nowUs);
     void finishRead(uint64_t nowUs);
@@ -97,7 +105,7 @@ private:
     void giveUp(uint64_t nowUs);
 
     Phase phase_ = Phase::Idle;
-    ControllerRequest::Kind kind_ = ControllerRequest::Kind::Read;
+    CommandKind kind_ = CommandKind::ReadSettings;
     uint8_t message_[kBlockSize] = {};
     uint8_t frames_ = 0;
     uint8_t position_ = 0;
@@ -105,6 +113,8 @@ private:
     bool onItsWay_ = false;
     uint64_t notBeforeUs_ = 0;
     uint64_t deadlineUs_ = 0;
+    // For all frames
+    uint64_t messageUntilUs_ = 0;
     uint8_t received_[kBlockSize] = {};
     uint8_t receivedFrames_ = 0;
 

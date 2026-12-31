@@ -5,11 +5,10 @@
 
 namespace {
 
-using Kind = ControllerRequest::Kind;
+using Kind = CommandKind;
 
 // The first byte of a message
 constexpr uint8_t kRestart = 0x02;
-constexpr uint8_t kSettings = 0x07;
 constexpr uint8_t kLive = 0x09;
 constexpr uint8_t kRead = 0x0a;
 
@@ -68,17 +67,14 @@ CommandResult ControllerTalk::prepare(const ControllerRequest &request,
     }
 
     memset(message_, 0, sizeof(message_));
-    message_[1] = 0x55;
-    message_[2] = 0xaa;
-    message_[3] = 0xaa;
     frames_ = 1;
 
     switch (request.kind) {
-        case Kind::Read:
-            message_[0] = kRead;
+        case Kind::ReadSettings:
+            startMessage(kRead, message_);
 
             return CommandResult::Ok;
-        case Kind::Live:
+        case Kind::ReadLive:
             if (!calibrated_) {
                 return CommandResult::ReadFirst;
             }
@@ -86,13 +82,13 @@ CommandResult ControllerTalk::prepare(const ControllerRequest &request,
             prepareLive(request.liveKind);
 
             return CommandResult::Ok;
-        case Kind::Write:
-            if (!calibrated_) {
-                return CommandResult::ReadFirst;
-            }
-
+        case Kind::WriteSettings:
             if (nowUs < storingUntilUs_) {
                 return CommandResult::Busy;
+            }
+
+            if (!calibrated_) {
+                return CommandResult::ReadFirst;
             }
 
             return prepareWrite(request.settings) ? CommandResult::Ok
@@ -103,17 +99,17 @@ CommandResult ControllerTalk::prepare(const ControllerRequest &request,
                 return CommandResult::Busy;
             }
 
-            message_[0] = kRestart;
+            startMessage(kRestart, message_);
             message_[5] = 0xaa;
 
             return CommandResult::Ok;
+        default:
+            return CommandResult::UnknownCommand;
     }
-
-    return CommandResult::UnknownCommand;
 }
 
 void ControllerTalk::prepareLive(uint8_t kind) {
-    message_[0] = kLive;
+    startMessage(kLive, message_);
     // 55 here would be remote control.
     message_[5] = 0xaa;
     message_[8] = kind;
@@ -146,18 +142,18 @@ bool ControllerTalk::prepareWrite(const uint8_t (&settings)[kSettingsSize]) {
     return encodeBlock(complete, message_);
 }
 
-bool ControllerTalk::changesController() const {
-    return busy() && (kind_ == Kind::Write || kind_ == Kind::Restart);
-}
-
 bool ControllerTalk::next(uint8_t (&frame)[8], uint64_t nowUs) {
     if (phase_ != Phase::Sending || onItsWay_ || nowUs < notBeforeUs_) {
         return false;
     }
 
+    if (position_ == 0) {
+        messageUntilUs_ = nowUs + kMessageUs;
+    }
+
     memcpy(frame, message_ + position_ * 8, 8);
     onItsWay_ = true;
-    deadlineUs_ = nowUs + kFrameUs;
+    deadlineUs_ = std::min(nowUs + kFrameUs, messageUntilUs_);
 
     return true;
 }
@@ -172,13 +168,18 @@ void ControllerTalk::sent(uint64_t nowUs) {
     if (isLastFrame()) {
         phase_ = Phase::Waiting;
         deadlineUs_ =
-            nowUs + (kind_ == Kind::Write ? kWriteAnswerUs : kAnswerUs);
+            nowUs + (kind_ == Kind::WriteSettings ? kWriteAnswerUs : kAnswerUs);
         return;
     }
 
-    notBeforeUs_ = kind_ == Kind::Write && position_ == 0 ? nowUs + kGapUs : nowUs;
+    notBeforeUs_ = kind_ == Kind::WriteSettings && position_ == 0 ? nowUs + kGapUs : nowUs;
     deadlineUs_ = notBeforeUs_ + kFrameUs;
     position_ += 1;
+}
+
+void ControllerTalk::notSent(uint64_t nowUs) {
+    onItsWay_ = false;
+    giveUp(nowUs);
 }
 
 void ControllerTalk::received(const CanFrame &frame, uint64_t nowUs) {
@@ -188,6 +189,8 @@ void ControllerTalk::received(const CanFrame &frame, uint64_t nowUs) {
 
     if (frame.id == kRequestId) {
         otherUntilUs_ = nowUs + kOtherUs;
+        // It can have been a write.
+        storingUntilUs_ = nowUs + kStoringUs;
 
         if (busy()) {
             finish(CommandResult::OtherAdapter, nowUs);
@@ -199,9 +202,9 @@ void ControllerTalk::received(const CanFrame &frame, uint64_t nowUs) {
 
 void ControllerTalk::collect(const CanFrame &frame, uint64_t nowUs) {
     // The answer can be noticed before it is known that the last frame was sent.
-    const bool asked = phase_ == Phase::Waiting || (onItsWay_ && isLastFrame());
+    const bool asked = complete();
 
-    if (kind_ == Kind::Write) {
+    if (kind_ == Kind::WriteSettings) {
         // It refuses at once, and accepts after the last frame.
         if (frame.data[0] == kRefused && (asked || position_ > 0)) {
             finish(CommandResult::Refused, nowUs);
@@ -225,10 +228,10 @@ void ControllerTalk::collect(const CanFrame &frame, uint64_t nowUs) {
         return;
     }
 
-    const bool isRead = kind_ == Kind::Read;
+    const bool isRead = kind_ == Kind::ReadSettings;
 
     if (receivedFrames_ == 0) {
-        if (frame.data[0] != (isRead ? kSettings : kLive) ||
+        if (frame.data[0] != (isRead ? kSettingsMessage : kLive) ||
             !looksLikeCommand(frame.data)) {
             return;
         }
@@ -263,6 +266,13 @@ void ControllerTalk::finishRead(uint64_t nowUs) {
 
 void ControllerTalk::finish(CommandResult result, uint64_t nowUs) {
     const bool wasBegun = begun();
+    const bool wasComplete = complete();
+
+    // Whoever disturbed it, the controller may have done it.
+    if (changesController(kind_) && wasComplete && result == CommandResult::OtherAdapter) {
+        result = CommandResult::NotAnswered;
+    }
+
     phase_ = Phase::Idle;
     onItsWay_ = false;
     answer_ = ControllerAnswer();
@@ -271,25 +281,24 @@ void ControllerTalk::finish(CommandResult result, uint64_t nowUs) {
     answer_.result = result;
     hasAnswer_ = true;
 
-    if (kind_ == Kind::Write && wasBegun) {
-        if (result == CommandResult::Ok ||
-            result == CommandResult::NotAnswered) {
-            storingUntilUs_ = nowUs + kStoringUs;
-        }
+    if (wasBegun && frames_ > 1 && result != CommandResult::Ok) {
+        quietUntilUs_ = nowUs + kQuietUs;
+    }
 
-        if (result != CommandResult::Ok) {
-            quietUntilUs_ = nowUs + kQuietUs;
-        }
+    if (kind_ == Kind::WriteSettings && wasComplete && result != CommandResult::Refused) {
+        storingUntilUs_ = nowUs + kStoringUs;
+        // Without an answer, nobody knows which weak flux calibration it has.
+        calibrated_ = calibrated_ && result == CommandResult::Ok;
     }
 
     if (result != CommandResult::Ok) {
         return;
     }
 
-    if (kind_ == Kind::Read) {
+    if (kind_ == Kind::ReadSettings) {
         answer_.size = kSettingsSize;
         memcpy(answer_.data, received_ + kBlockStart, kSettingsSize);
-    } else if (kind_ == Kind::Live) {
+    } else if (kind_ == Kind::ReadLive) {
         answer_.size = kLiveSize;
         memcpy(answer_.data, received_ + kLiveStart, kLiveSize);
     }
@@ -298,10 +307,15 @@ void ControllerTalk::finish(CommandResult result, uint64_t nowUs) {
 void ControllerTalk::giveUp(uint64_t nowUs) {
     if (receivedFrames_ > 0) {
         finish(CommandResult::Damaged, nowUs);
-    } else if (phase_ == Phase::Waiting || (onItsWay_ && isLastFrame())) {
-        // The controller may have got everything.
+    } else if (complete()) {
         finish(CommandResult::NotAnswered, nowUs);
     } else {
+        finish(CommandResult::NotSent, nowUs);
+    }
+}
+
+void ControllerTalk::cancel(uint64_t nowUs) {
+    if (busy() && !begun()) {
         finish(CommandResult::NotSent, nowUs);
     }
 }
