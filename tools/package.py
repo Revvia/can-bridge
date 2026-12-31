@@ -127,7 +127,7 @@ def main():
             (BUILD / "firmware.bin").read_bytes(),
         )
     except FileNotFoundError as error:
-        sys.exit(f"{error.filename} is missing. The README explains it under Installing.")
+        sys.exit(f"{error.filename} is missing. docs/building.md has every step.")
     except BadBuild as error:
         sys.exit(str(error))
 

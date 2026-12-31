@@ -21,7 +21,8 @@ import sys
 VERSION = 0xC3
 # version, frames, first sequence number, lost, left out, filter, time
 HEADER = struct.Struct("<BBIIIBQ")
-STATUS_SIZE = 43
+# Of version 1 and of version 2
+STATUS_SIZES = (43, 44)
 # A date and a time that are joined to the front of a value
 LONGEST_CLOCK = 8
 # The same remarks as from the device over USB
@@ -98,13 +99,12 @@ def find_packet(value):
 
 def is_status(value):
     """Tells whether the bytes of a line are a status. A time can be in front."""
-    clock, status = value[:-STATUS_SIZE], value[-STATUS_SIZE:]
-
-    return (
-        len(status) == STATUS_SIZE
-        and status[0] == 1
-        and len(clock) <= LONGEST_CLOCK
-        and VERSION not in clock
+    return any(
+        len(value) >= size
+        and value[-size] == 1
+        and len(value) - size <= LONGEST_CLOCK
+        and VERSION not in value[:-size]
+        for size in STATUS_SIZES
     )
 
 

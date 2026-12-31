@@ -98,12 +98,14 @@ class Ble2CandumpTest(unittest.TestCase):
         self.expect(PACKET.hex(" ").encode("utf-16"))
 
     def test_status_and_other_text(self):
-        status = ("01 " + "c3 " * 42).strip()
-        self.expect(
-            f"{status}\n12:34:56 {status}\n2026-12-26 12:34:56 {status}\n"
-            f"{PACKET.hex(' ')}\nnothing 81 00\n"
-            "81 00 01 00 00 01 c3 00 10 20 03 00 00 00\n"
-        )
+        # Of version 1 and of version 2
+        for size in (43, 44):
+            status = ("01 " + "c3 " * (size - 1)).strip()
+            self.expect(
+                f"{status}\n12:34:56 {status}\n2026-12-26 12:34:56 {status}\n"
+                f"{PACKET.hex(' ')}\nnothing 81 00\n"
+                "81 00 01 00 00 01 c3 00 10 20 03 00 00 00\n"
+            )
 
     def test_cut_packet_is_not_a_status(self):
         # In each one, the byte 43 from the end is 01, as in a status.

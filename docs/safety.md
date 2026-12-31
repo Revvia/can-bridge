@@ -143,7 +143,9 @@ What remains:
 
 ## Untested
 
-These worked with the real parts on 2026-12-31: installing, pairing and recording with
+**Version 2 hasn't run on a real board yet,** so all of it is untried there, its silence too.
+
+These worked with version 1 and the real parts on 2026-12-31: installing, pairing and recording with
 Revvia, [the cable](usb-cable.md), 65,512 frames in 21 seconds without a loss, and that the
 adapter doesn't acknowledge frames at 250 kbit/s. Most of it was with the firmware before
 it was renamed to "Revvia CAN Bridge". The renamed one was installed the same day, and it
@@ -165,10 +167,9 @@ doesn't acknowledge frames either. The rest was only tested on a computer:
   still have been disturbed and repeated: the pulse of
   [that moment](#the-moment-of-switching-on) wasn't measured.
 - That the log of nRF Connect can be converted. The tests use the format of a log in
-  [Nordic's forum](https://devzone.nordicsemi.com/).
+  Nordic's forum.
 - The bus of other vehicles. For the Metacycle, 250 kbit/s is right, and the CAN
-  IDs `3ff` for the software and `3fe` for the controller come from the settings of the
-  Votol software.
+  IDs `3ff` for the software and `3fe` for the controller were recorded there.
 
 ## Worth measuring
 

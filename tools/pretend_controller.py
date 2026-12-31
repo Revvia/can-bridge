@@ -3,8 +3,8 @@
 
 usage: tools/pretend_controller.py [--port /dev/ttyACM0]
 
-Needs a CANable 2 with its serial (slcan) firmware, on Linux or macOS. Connect its H, L
-and ground with the adapter's, and nothing else. NEVER USE THIS ON A VEHICLE. It listens
+Needs a CANable 2 with its serial (slcan) firmware, on Linux or macOS. Connect its H
+and L with the adapter's, and nothing else. NEVER USE THIS ON A VEHICLE. It listens
 first, and stops when anything is there. End it with Ctrl+C.
 
 It has the settings of a Sondors Metacycle that were recorded on 2026-12-31. It keeps

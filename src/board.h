@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-// The README lists where each pin was looked up.
+// docs/building.md lists where each pin was looked up.
 namespace board {
 
 constexpr uint8_t kLed = 35;

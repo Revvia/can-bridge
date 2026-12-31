@@ -107,7 +107,8 @@ is allowed. Then the next press can be for the next write. Byte 43 of
 [the status](#status) says whether writing is still allowed.
 
 A write or a restart must begin in this time. The end of the time and `06 02 00` don't stop
-one that has begun. Another press, `06 00 00`, and a lost connection do. A write that was
+one that has begun. Another press, `06 00 00`, a lost connection, and too many errors on the
+bus (bus-off) do. All of these also end the permission to read. A write that was
 stopped stores nothing.
 
 While something is allowed, the adapter takes part in the bus: it also confirms the

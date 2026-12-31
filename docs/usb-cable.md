@@ -32,6 +32,14 @@ with a picture of a "USB-A plug pinout", and look closely whether it shows the p
 socket. Counting from the wrong side swaps H and L. That does no harm while only listening:
 nothing arrives, and you change the two wires over.
 
+## You need
+
+- a USB-A to USB-C cable that carries data
+- a multimeter, a small knife, a wire cutter and stripper, and a small screwdriver
+- tape or heat-shrink tube, a cable tie, and a label
+- a simple USB meter that shows the voltage. **It must not have functions for fast charging or
+  trigger voltages,** because the data wires of that port are the CAN bus.
+
 ## 1. Make it
 
 1. Check that the cable carries data, for example by installing the firmware with it.
@@ -52,7 +60,8 @@ nothing arrives, and you change the two wires over.
    base. Thin wires hold better when the end is folded double. Pull gently to check.
 6. Secure it: tape or heat-shrink tube over the opening, and a cable tie so that a pull
    goes to the outer layer and not to the small wires.
-7. Put the label on it: "Vehicle only".
+7. Put the label on it: "Vehicle only". **Never plug the finished cable into a computer, a
+   charger or a power bank.** Its data wires go to the CAN base.
 
 **Go by the letters H and L on the CAN base, not by its colors.** M5Stack's label has H on
 blue and L on green, but the *green* wire of a USB cable usually is data +, and that goes to

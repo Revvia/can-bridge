@@ -12,8 +12,8 @@ yourself, in a few minutes and **without soldering**. It works with
 
 The vehicle can be anything that has a CAN bus: a motorcycle, a scooter, a go-kart or
 something homemade. Reading and writing settings needs a Votol controller. The Sondors
-Metacycle is the vehicle that it was made with. Recording worked there; sending is new and
-[wasn't tried on a vehicle yet](docs/safety.md#untested).
+Metacycle is the vehicle that it was made with. Recording worked there with version 1.
+**This is version 2. It is new, and [wasn't tried on a real board yet](docs/safety.md#untested).**
 
 ## The important warnings
 
@@ -57,13 +57,22 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 | --- | --- |
 | **H** of the CAN base | CAN H, also called CAN high or CAN+ |
 | **L** of the CAN base | CAN L, also called CAN low or CAN- |
-| USB-C port | 5 V, for example from a USB port or a power bank |
+| USB-C port | 5 V, for example from a power bank, with a normal, uncut cable |
+
+1. **Before the first vehicle, check at a desk that it is
+   [really silent](docs/safety.md#is-it-really-silent).**
+2. Park, and switch the vehicle off while you work on its wires.
+3. Connect H and L, then plug in the 5 V.
+4. Switch the vehicle on.
 
 - **Find CAN H and CAN L in the wiring diagram** of your controller or vehicle, and not by
   trying. Go by the letters on the CAN base, not by its colors.
 - **Don't add a termination resistor.** A working vehicle has its own two. Only a bus that you
   build on a desk needs them: 120 ohms at each end.
 - **Ground:** the CAN side of the base is isolated, and G is only for a cable's shield.
+- **Leave the Grove port empty,** the white socket on the side. Its 5 V are connected with the
+  ones of USB-C.
+- A converter from the vehicle's battery to 5 V must be made for the battery's full voltage.
 - Keep the two wires short, and insulate every open place. Check with a multimeter that they
   don't touch each other or anything else.
 - When you swap H and L, nothing breaks. Nothing arrives either, so change them over.
@@ -75,8 +84,8 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 1. **Turn the vehicle on.** Without power, the controller says nothing.
 2. **Pair, only the first time:** hold the large button on top for 3 seconds until the light
    blinks in cyan (blue-green), and release it. You have 60 seconds to connect.
-3. **Connect in Revvia:** "Bluetooth Adapter" for the settings, or "Bluetooth CAN Adapter" on
-   the Capture page for recording. Choose "Revvia CAN Bridge".
+3. **Connect in Revvia:** "Bluetooth CAN Adapter" on the Capture page for recording, or
+   "Bluetooth Adapter" for the settings. Choose "Revvia CAN Bridge".
 4. **For settings, press the large button briefly** when Revvia asks for it: once after
    connecting, and once before each write. Recording doesn't need it.
 
@@ -97,7 +106,7 @@ app, see [recording without Revvia](docs/recording.md).
 | 3 short blinks, then a pause | Red | Errors on the bus in the last 2 seconds. Right after holding the button for 10 seconds: forgetting the phones failed, so do it again. |
 | 1 second on, half a second off | Red | The CAN hardware doesn't start |
 | 2 short blinks, then a pause | Purple | Writing is allowed at the moment |
-| Long flash of 0.4 seconds | Orange | A frame was really sent |
+| Long flash of 0.4 seconds | Orange | A write or a restart was really sent. Reading doesn't show this. |
 
 A busy bus doesn't make anything faster. The
 brightness is in `led_patterns.h`.
@@ -153,7 +162,7 @@ This firmware has the [MIT license](LICENSE). The built file also has parts of o
 | --- | --- |
 | [Arduino core for the ESP32](https://github.com/espressif/arduino-esp32) 2.0.17 | LGPL 2.1 or later |
 | [ESP-IDF](https://github.com/espressif/esp-idf) 4.4.7 | Apache 2.0, with parts under other free licenses |
-| [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino) 2.6.1 | Apache 2.0 |
+| [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino) 2.6.1 | Apache 2.0, with TinyCrypt and micro-ecc under BSD licenses |
 
 Everything that is needed to build it again with a changed version of these parts is
 [described here](docs/building.md).

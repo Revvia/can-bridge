@@ -3,7 +3,7 @@
 This is for building the firmware yourself. It needs a computer with Python and USB, and
 only the AtomS3-Lite.
 
-Only connect USB-C, with a whole cable, and never while the adapter is connected to a
+Only connect USB-C, with a normal, uncut cable, and never while the adapter is connected to a
 vehicle. This replaces the program that M5Stack installed.
 
 Building needs
@@ -14,6 +14,14 @@ has fixed versions in `platformio.ini`.
 python3 -m venv ~/.platformio/penv
 ~/.platformio/penv/bin/pip install platformio==6.1.18
 ~/.platformio/penv/bin/pio --version
+```
+
+On Windows, in the Command Prompt:
+
+```bat
+py -m venv %USERPROFILE%\.platformio\penv
+%USERPROFILE%\.platformio\penv\Scripts\pip install platformio==6.1.18
+%USERPROFILE%\.platformio\penv\Scripts\pio --version
 ```
 
 If `pio` stopped working after an update of Python (`No module named 'platformio'`),
@@ -30,7 +38,8 @@ On Linux, installing also needs PlatformIO's
    them as that page says. **If `pio` isn't found later, write
    `~/.platformio/penv/bin/pio` instead,** or on Windows
    `%USERPROFILE%\.platformio\penv\Scripts\pio.exe`.
-3. Build the file. This needs no hardware:
+3. Build the file. This is only for Linux, because step 7 builds it by itself on other
+   systems. It needs no hardware:
 
    ```sh
    python3 tools/package.py              # builds dist/can-bridge-atoms3-lite.bin
@@ -45,7 +54,7 @@ On Linux, installing also needs PlatformIO's
 
 4. Disconnect the adapter from everything, also from the vehicle. Disconnect every other
    board with an ESP32 from the computer.
-5. Connect the AtomS3-Lite to the computer with a whole USB-C data cable. A cable that only
+5. Connect the AtomS3-Lite to the computer with a normal, uncut USB-C data cable. A cable that only
    charges doesn't work.
 6. **Hold the small button on the side for about 2 seconds, until a green light comes on
    inside. Then release it.** This is reset, not the large button on top. The green light
@@ -64,11 +73,11 @@ On Linux, installing also needs PlatformIO's
    Don't disconnect the board while this runs. It is finished when the text says
    `Hash of data verified` and the command has ended. A `SyntaxWarning` at the beginning is
    harmless.
-8. **Press the small button on the side once, briefly.** The new program doesn't start
-   before that, and the LED can stay dark. Unplugging the board and plugging it in again
-   does the same.
-9. Unplug USB-C. Put the AtomS3-Lite onto the pins of the CAN base, all the way, and plug
-   USB-C in again. Leave the CAN terminal empty.
+8. **Unplug USB-C. You have to do this:** the new program doesn't start by itself, and the
+   LED can stay dark until then. To see it start right away, press the small button on the
+   side once, briefly.
+9. Put the AtomS3-Lite onto the pins of the CAN base, all the way, and plug USB-C in again.
+   Leave the CAN terminal empty.
 10. **It worked** when the LED pulses slowly in blue.
 
 If it says `Permission denied`, the udev rules are missing or not loaded yet: reload them.
@@ -158,7 +167,7 @@ bug (`CONFIG_TWAI_ERRATA_FIX_LISTEN_ONLY_DOM=y`). After moving, check again:
 
 - that the CAN controller's output still goes to the unconnected pin while listening,
   and that the fix can still be read back
-- the measurements of silence and power-on above
+- the [measurements of silence and power-on](safety.md#worth-measuring)
 - every setting for NimBLE in `platformio.ini`, in the built program and not only in the
   file
 - the rules about pairing. They depend on the functions inside NimBLE that
