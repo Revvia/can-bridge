@@ -344,8 +344,8 @@ for nRF Connect, which shows every detail.
 
 1. The vehicle is parked and switched off. Connect the adapter to it, then switch the
    vehicle on. Without power, the controller says nothing.
-2. In nRF Connect, connect to "Revvia CAN Bridge". On Android, **request an MTU of 517**. With
-   the smallest MTU, frames don't fit and nothing is sent.
+2. In nRF Connect, connect to "Revvia CAN Bridge". On Android, **request an MTU of 517**.
+   With the smallest MTU, frames don't fit and nothing is sent.
 3. Turn on notifications of the command characteristic, the status and the frames.
 4. The LED should flicker in green. When it blinks red, the bit rate is wrong: write
    `02 00 00` to the command characteristic to find it. When it stays blue, nothing

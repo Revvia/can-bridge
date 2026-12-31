@@ -12,8 +12,8 @@
 
 namespace {
 
-// Revvia looks for exactly this name. Everybody near can read it, so it says nothing
-// about the vehicle or its owner. The service isn't advertised.
+// Revvia looks for exactly this name. Everybody near can read it: it shows that
+// this is a CAN adapter, but not which vehicle or whose. The service isn't advertised.
 constexpr char kName[] = "Revvia CAN Bridge";
 constexpr char kService[] = "66672b05-00fb-4821-8b46-04de55caecf4";
 constexpr char kStatus[] = "a7cbf861-3ae6-41d6-9f03-8ccd1135b6b8";
