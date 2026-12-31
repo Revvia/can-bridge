@@ -108,11 +108,12 @@ class Ble2CandumpTest(unittest.TestCase):
             )
 
     def test_cut_packet_is_not_a_status(self):
-        # In each one, the byte 43 from the end is 01, as in a status.
-        for size in (1, 8, 9, 200):
-            damaged = b"\xc3" + b"\2" * (size - 1) + b"\1" * 43
-            errors = self.expect(f"{damaged.hex()}\n{PACKET.hex()}\n", code=1)
-            self.assertIn("skipped 1 damaged", errors)
+        # In each one, the byte where a status would begin is 01.
+        for status in (43, 44):
+            for size in (1, 8, 9, 200):
+                damaged = b"\xc3" + b"\2" * (size - 1) + b"\1" * status
+                errors = self.expect(f"{damaged.hex()}\n{PACKET.hex()}\n", code=1)
+                self.assertIn("skipped 1 damaged", errors)
 
         for value in (b"\2" * 9 + b"\1" * 43, b"\1" * 42):
             self.expect(f"{value.hex()}\n{PACKET.hex()}\n", code=1)

@@ -133,7 +133,8 @@ class Controller:
         voltage = int.from_bytes(data[3:5], "big")
         current = int.from_bytes(data[5:7], "big")
         self.say(f"live values, kind {data[0]:02x}, calibration {voltage} {current}")
-        right = int.from_bytes(self.shown[114:116], "little")
+        # A write never changes it, also when reading gives a mix.
+        right = int.from_bytes(self.stored[114:116], "little")
 
         if voltage != right:
             self.say(f"!!! WRONG CALIBRATION, the right one is {right}")

@@ -85,6 +85,12 @@ class ControllerTest(unittest.TestCase):
         self.now += 0.6
         self.stays_mixed_until_a_restart(frames[5])
 
+    def test_live_values_while_settings_are_mixed(self):
+        # Only the calibration matters here. In a mix, it can be 0.
+        self.controller.shown = bytes(119)
+        self.send([bytes.fromhex("0955aaaa00aa0000"), bytes.fromhex("0000000000000000")])
+        self.assertIn("WRONG CALIBRATION", " ".join(self.said))
+
     def test_dangerous_requests_are_shown(self):
         self.send([bytes.fromhex("0655aaaa00000000")])
         self.send([bytes.fromhex("0955aaaa00550000"), bytes.fromhex("000a550000000000")])
