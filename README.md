@@ -233,7 +233,8 @@ nothing arrives, and you change the two wires over.
    USB-A plug:
    - Contact 3: this is H. Contact 2: this is L. Go on with the other data wire in the same
      way.
-   - Contact 1 or 4: this was a power wire. Stop, and use another cable.
+   - Contact 1 or 4: this was a power wire. Stop, throw this cable away and
+     use another one.
 4. **Insulate the two short data wires on the USB-C side**, each by itself. They lead into
    the AtomS3-Lite and stay unused.
 5. Strip the two long ones and put them into the terminals **H** and **L** of the CAN
@@ -259,7 +260,8 @@ With the multimeter, both ends unplugged and the AtomS3-Lite taken off the CAN b
 3. None of the four contacts of the USB-A plug has contact with another one. Between H and L
    there can be a resistance of the CAN base, but not nearly 0.
 4. Contacts 1, 2 and 3 have no contact with the metal around the plug, which is the shield.
-   Contact 4 may, because it is ground.
+   Contact 4 may, because it is ground. If contact 1 has contact with the metal and contact
+   4 doesn't, you probably counted from the wrong side.
 
 ### 3. Check the 5 V
 
