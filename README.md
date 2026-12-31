@@ -7,7 +7,9 @@ its Capture page. Other programs can use it too, because
 [the protocol](docs/protocol.md) is open. The vehicle can be anything that has a CAN bus: a
 motorcycle, a scooter, a go-kart or something homemade.
 
-**So far, only installing and starting were tried on real hardware.** See [Untested](#untested).
+**It worked on a real vehicle for the first time on 2026-12-31:** 8 minutes on a Sondors
+Metacycle, with the same frames as another CAN adapter next to it. See what is still
+[untested](#untested).
 
 Version 1 only listens:
 
@@ -237,8 +239,11 @@ the CAN base. Red and black stay whole and power the AtomS3-Lite through its USB
 | 3, data + | Green | cut, the USB-A side to **H** of the CAN base |
 | 4, ground | Black | stays whole, to the USB-C plug |
 
-**This cable was not tried yet.** Make it only after the
+This cable worked on a Metacycle. Make it only after the
 [tests at the desk](docs/bench-tests.md) passed.
+
+Colors differ. In the cable that was used, data + was blue and ground was brown. The data
+wires can be very thin.
 
 ### Example: Sondors Metacycle
 
@@ -380,8 +385,9 @@ forever.
 
 ### How much fits through Bluetooth
 
-By calculation, for frames with 11-bit IDs and a bus that is completely full. Nothing of
-this was measured.
+By calculation, for frames with 11-bit IDs and a bus that is completely full. Measured only
+once, on a laptop: about 3,170 frames per second with 2 bytes each at 250 kbit/s, for 21
+seconds, and none was lost.
 
 | Bus | Frames per second | Bluetooth data | Memory lasts |
 | --- | --- | --- | --- |
@@ -625,21 +631,26 @@ download. There is no WiFi and no update over the air.
 
 ## Untested
 
-Apart from installing and starting, only the logic was tested, on a computer. These need the real parts:
+These worked with the real parts on 2026-12-31: installing, pairing and recording with Revvia,
+[the cable](#the-cable), 65,512 frames in 21 seconds without a loss, and that the adapter
+doesn't acknowledge frames at 250 kbit/s. That was with the firmware before it was renamed to
+"Revvia CAN Bridge". The rest was only tested on a computer:
 
-- [The cable](#the-cable), also whether the port of the vehicle gives enough current
-- Everything else on the device: the other LED signals, button, Bluetooth, USB, watchdog, memory use
-- Pairing: with Android, and with Web Bluetooth in Chrome on each system. Also that it is
+- Everything else on the device: the other LED signals, forgetting the phones with the
+  button, frames over USB, watchdog, memory use, running for more than 10 minutes
+- Pairing with nRF Connect, and with Chrome on Android, Windows and macOS. Also that it is
   really refused outside the pairing time, and that known phones reconnect.
 - That Bluetooth connections only get the numbers 0 and 1. The library has room for no
   others. USB shows the number: `# Bluetooth connection 0`.
 - That another phone can connect again after every kind of lost connection, and after
   all phones were forgotten
-- That the adapter is really silent, and what happens while it is switched on
-- How many frames per second Bluetooth can carry
+- That the adapter sends no error frames at a wrong bit rate. On the Metacycle, it was
+  switched on while the bus was busy, and the other adapter missed no frame. A frame can
+  still have been disturbed and repeated: the pulse of
+  [that moment](#the-moment-of-switching-on) wasn't measured.
 - That the log of nRF Connect can be converted. The tests use the format of a log in
   [Nordic's forum](https://devzone.nordicsemi.com/).
-- The bus itself. For the Metacycle, 250 kbit/s is only what people reported, and the CAN
+- The bus of other vehicles. For the Metacycle, 250 kbit/s is right, and the CAN
   IDs `3ff` for the software and `3fe` for the controller come from the settings of the
   Votol software.
 
