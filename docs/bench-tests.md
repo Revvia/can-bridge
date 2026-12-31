@@ -1,8 +1,8 @@
 # Tests at the desk, before the first vehicle
 
-Do these in order after [flashing](../README.md). None of them has been done yet. Stop when a result is different.
+Do these in order after [building](../README.md#installing). None of them has been done yet. Stop when a result is different.
 
-1. **Flash** with only USB-C connected. The upload succeeds.
+1. **[Install](../README.md#installing)** with only USB-C connected, with the whole cable and not the cut one. It says `Hash of data verified`.
 2. **Unplug, put the AtomS3-Lite on the CAN base, connect USB-C again.** Leave the CAN terminal empty. The light pulses slowly in blue. Long red with short gaps means that the CAN hardware didn't start.
 3. **Connect without pressing the button and read the status.** If a phone was paired before, for example in "First start", first hold the button for 10 seconds until the light is white, and remove "BLE Adapter" in the phone's Bluetooth settings. Then connect. Pairing is refused, and the phone is disconnected after some seconds.
 4. **Pair:** hold the large button on top for 3 seconds until the light is cyan, then release it. Connect to "BLE Adapter", read the status and accept. The light is green for 2 seconds, then steady blue.
@@ -19,4 +19,4 @@ Do these in order after [flashing](../README.md). None of them has been done yet
     - **The USB CAN adapter reports that nobody acknowledged.** If sending succeeds, this adapter isn't silent: don't connect it to a vehicle.
 14. **Silence with a second CAN device or an oscilloscope,** if you have one: set this adapter to 500 kbit/s (`02 F4 01`) on the 250 kbit/s bus. The error counters of the other devices stay the same, and G5 stays high. Also look at G5 at power-on and reset. A single low pulse of about 60 µs at power-on is expected (see "The moment of switching on" in the README): write down what you see. After that, G5 must stay high.
 
-Only then follow "Wiring" and "Recording" in the README, with the vehicle parked.
+Only then follow [the cable](../README.md#the-cable) and [recording](../README.md#recording) in the README, with the vehicle parked.
