@@ -409,7 +409,7 @@ void a_waiting_write_ends_with_its_permission() {
         WaitingWrite f;
         // Both before the task notices anything
         f.can.allow(false, 0);
-        f.can.allow(true, 0);
+        f.allow();
         f.run(1000);
         f.expect(CommandResult::NotSent);
         f.run(3 * kSecond);
@@ -440,6 +440,49 @@ void a_write_that_began_goes_on() {
     f.allow(0);
     f.run(100000);
     TEST_ASSERT_EQUAL(18 + 17, hardware.sent.size());
+}
+
+void reading_needs_no_permission_to_write() {
+    Fixture f;
+    f.run(kSecond);
+    f.can.allow(true, 0);
+    f.can.ask(requestFor(Kind::ReadSettings));
+    f.run(200000);
+    f.expect(CommandResult::Ok);
+    f.can.ask(requestFor(Kind::ReadLive));
+    f.run(100000);
+    f.expect(CommandResult::Ok);
+    f.can.ask(requestFor(Kind::WriteSettings));
+    f.run(100000);
+    f.expect(CommandResult::NotSent);
+    TEST_ASSERT_EQUAL(0, f.can.stats().sentChanges);
+}
+
+void only_opens_at_the_rate_of_the_controller() {
+    Fixture f;
+    hardware.busKbit = 500;
+    f.can.setBitrate(500);
+    f.run(kSecond);
+    TEST_ASSERT_TRUE(f.can.stats().rateProven);
+    f.allow();
+    f.run(kSecond);
+    TEST_ASSERT_FALSE(f.drove);
+}
+
+void an_answer_just_before_closing_counts() {
+    Fixture f;
+    f.run(kSecond);
+    f.allow();
+    f.can.ask(requestFor(Kind::ReadSettings));
+
+    while (hardware.sent.empty()) {
+        f.can.step();
+    }
+
+    // It is in the driver, and the task didn't look yet.
+    f.can.allow(false, 0);
+    f.run(20000);
+    f.expect(CommandResult::Ok);
 }
 
 void a_frame_that_the_driver_refuses_is_reported() {
@@ -621,6 +664,9 @@ int main() {
     RUN_TEST(losing_the_permission_ends_a_request);
     RUN_TEST(a_waiting_write_ends_with_its_permission);
     RUN_TEST(a_write_that_began_goes_on);
+    RUN_TEST(reading_needs_no_permission_to_write);
+    RUN_TEST(only_opens_at_the_rate_of_the_controller);
+    RUN_TEST(an_answer_just_before_closing_counts);
     RUN_TEST(a_frame_that_the_driver_refuses_is_reported);
     RUN_TEST(records_exactly_what_was_on_the_bus);
     RUN_TEST(counts_every_loss_once);

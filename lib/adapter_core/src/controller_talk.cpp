@@ -66,7 +66,6 @@ CommandResult ControllerTalk::prepare(const ControllerRequest &request,
         return CommandResult::OtherAdapter;
     }
 
-    memset(message_, 0, sizeof(message_));
     frames_ = 1;
 
     switch (request.kind) {

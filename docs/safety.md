@@ -1,0 +1,188 @@
+# Safety, pairing, and what is untested
+
+## Listening only
+
+The ESP32-S3's listen-only mode has a hardware bug: when there is an error, it still
+sends an error frame. That would disturb the bus, especially at a wrong bit rate.
+Espressif has a
+[fix](https://github.com/espressif/esp-idf/blob/v4.4.7/components/driver/Kconfig)
+(`TWAI_ERRATA_FIX_LISTEN_ONLY_DOM`), but it is turned off in the Arduino core. This
+firmware does two things about it:
+
+- While listening, the CAN controller's output goes to a pin that isn't connected to
+  anything. The transceiver's input is held high, which means silent.
+- It applies the same fix itself and reads it back. If that fails, it doesn't use the
+  bus.
+
+A watchdog restarts the adapter when it hangs. It then only listens, at 250 kbit/s.
+
+## The moment of switching on
+
+Before the firmware runs, it can't hold the transceiver's input high. Espressif's
+[datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf)
+(version 2.2, table 2-2) lists a low pulse of about 60 µs on GPIO5 while the chip gets
+its power, and G5 is where the CAN base has this input. Low means "send". So the
+adapter can disturb the bus for this moment: at 250 kbit/s that is about 15 bits, enough
+to destroy a frame, which the others then repeat. Whether the pulse really reaches the
+bus wasn't measured. The transceiver gets its own supply at the same time.
+
+After every other restart, for example by the watchdog, G5 is not driven for a moment
+either. By the transceiver's datasheet that is harmless: an open input means silent, and it
+ends a signal by itself that lasts too long, after less than a millisecond. But when the
+5 V fail for a moment, the pulse of switching on can come again. None of this was measured.
+
+Because of this pulse, the adapter must only be connected, switched on, reset and flashed
+while the vehicle is parked. It should stay on for the whole recording.
+
+**For an adapter that can't send at all**, disconnect G5: remove pin 2 (`CAN_TX`) of the
+base's 5-pin header P1, so that it doesn't touch the AtomS3-Lite. Then connect the base's
+side of it to the 3.3 V on pin 1 of the same header, so that the transceiver's input is
+always high. Check afterwards that pin 1 and pin 4 of the 4-pin header (ground) aren't
+connected. Receiving works as before. Then it can't read or write settings.
+
+## Sending
+
+Version 2 sends nothing by itself. It can only send
+[the messages for a Votol controller](controller.md) that read and write its settings, read
+live values and restart it. A program can't send a frame of its choice, and there is no
+remote control, no storing of a calibration and no firmware update. It needs all of this:
+
+- a phone that is paired, with an encrypted connection
+- a short press on the button while this phone is connected, at most 15 seconds before the
+  command that allows sending
+- that command from the same phone, in the same connection. It allows reading until Bluetooth
+  disconnects, or writing and restarting for at most 60 seconds.
+- 250 kbit/s, and a bit rate that was just proven right: at least 50 frames without an error
+  between them, the last one less than a second ago
+- for writing, that this phone read the settings before
+
+It ends when Bluetooth disconnects or another phone connects, and after too many errors on
+the bus (bus-off). Another press ends it while writing is allowed. Holding the button always
+does. Then the adapter only listens again. The task for the CAN bus also checks the bit rate
+and the time by itself.
+
+**What it doesn't check is whether settings make sense.** That is what the program on the
+phone is for.
+
+A few milliseconds after a message, the controller answers. When it doesn't, the adapter
+waits before the next one, because the controller could take it as the rest of the last one.
+
+## Is it really silent?
+
+This check is for listening. While sending is allowed, the adapter confirms the frames of
+others, and that is right.
+
+It needs a small bus on the desk: H to H,
+L to L, and about 60 ohms between H and L (two resistors of 120 ohms). Only these two
+devices may be on it. This adapter gets its power from the computer, with the whole cable.
+
+**With only one USB CAN adapter** you can check that this adapter doesn't acknowledge. A
+sender repeats a frame until somebody acknowledges it, and this adapter counts what it
+hears. So it doesn't matter whether the program for the USB CAN adapter reports errors; many
+don't, and just show the frame as sent.
+
+1. Set the USB CAN adapter to 250 kbit/s, in its normal mode, with automatic repeating on.
+   For most of them that is the default.
+2. Read the status of this adapter and write down the number of received frames (bytes 10
+   to 13, the lowest first) and of bus errors (bytes 18 to 21).
+3. Send **one single** frame, and read the status again. Read it once more after 10 seconds,
+   and compare the received frames:
+   - **They kept growing until the last time:** nobody acknowledges. That is good. Some bus
+     errors are normal.
+   - **They grew by exactly 1, and then no more:** probably this adapter acknowledged, so it
+     is **not** silent. Don't connect it to a vehicle. First make sure that the USB CAN
+     adapter really repeats.
+   - **They grew and then stopped:** the USB CAN adapter gave up. The test says nothing.
+     Check the wires and the 60 ohms, and repeat it.
+   - **They never grew:** the test says nothing. When the bus errors grew, check the bit rate,
+     the 60 ohms and whether repeating is on. When nothing grew, check the power and the
+     wires, also whether H and L are swapped.
+4. Disconnect the USB CAN adapter to end the repeating.
+
+What this can't show is whether this adapter sends **error frames** at a wrong bit rate, or
+what happens while it is switched on. The first is the bug that the
+[firmware works around](#listening-only). Without one of the following, it rests on the
+code and its tests alone:
+
+- **a second CAN device, and one of the two shows its error counters**: they exchange
+  frames at 250 kbit/s, and this adapter is set to 500 (`02 F4 01`). The error counters must
+  stay the same.
+- **an oscilloscope** on pin G5, where the adapter would send: it must stay high, except
+  for a short pulse [while it is switched on](#the-moment-of-switching-on).
+
+## Pairing
+
+There is no code. **Holding the button is what allows pairing.** Each time allows one new
+phone, and then the time is over, whatever failed before. Up to 8 phones are remembered,
+and they reconnect without the button. Outside the pairing time, no phone is added, and
+none can take the place of a known one. The exception is a pairing that began in time: it
+may finish up to 40 seconds later, so that there is time for the question on the phone.
+Only a paired phone with an encrypted connection can read anything or send commands.
+Others are disconnected after some seconds.
+
+What remains:
+
+- **During the seconds of pairing, someone nearby with special equipment could get between
+  the phone and the adapter.** They could then read and change everything that the phone
+  can. The project accepts this risk, also for sending (decided on 2026-12-26). If you
+  don't, pair where nobody else is near.
+- A device that pairs in this time can say that it is one of the known phones, and then
+  takes its place. It can't be told apart from the same phone pairing again. Yours then
+  can't connect anymore.
+- If a stranger's device pairs first, yours fails. Then hold the button for 10 seconds
+  to forget all phones, and start again.
+- Anyone near can see that a device named "Revvia CAN Bridge" is there, and recognize it
+  again by its Bluetooth address. A changing address would be more private, but could break
+  reconnecting from a web page in Chrome.
+- A stranger can take the only connection for some seconds, again and again. This can
+  lock you out as long as they are near, but they get nothing.
+- When a phone forgot the adapter, or the other way around, remove it on both sides and
+  pair again. The adapter keeps the old bond until the new one is complete, but power that
+  fails in just that moment can lose it. Then pair once more.
+- When 8 phones are stored, none can pair, not even a known one again. Forget them all first.
+
+## Untested
+
+These worked with the real parts on 2026-12-31: installing, pairing and recording with
+Revvia, [the cable](usb-cable.md), 65,512 frames in 21 seconds without a loss, and that the
+adapter doesn't acknowledge frames at 250 kbit/s. Most of it was with the firmware before
+it was renamed to "Revvia CAN Bridge". The renamed one was installed the same day, and it
+doesn't acknowledge frames either. The rest was only tested on a computer:
+
+- **Everything that version 2 sends.** Its messages are the same, byte for byte, as the ones
+  of the blue Votol adapter that were recorded on a Metacycle. It hasn't talked to a real
+  controller yet.
+- Everything else on the device: the other LED signals, forgetting the phones with the
+  button, frames over USB, watchdog, memory use, running for more than 10 minutes
+- Pairing with nRF Connect, and with Chrome on Android, Windows and macOS. Also that it is
+  really refused outside the pairing time, and that known phones reconnect.
+- That Bluetooth connections only get the numbers 0 and 1. The library has room for no
+  others. USB shows the number: `# Bluetooth connection 0`.
+- That another phone can connect again after every kind of lost connection, and after
+  all phones were forgotten
+- That the adapter sends no error frames at a wrong bit rate. On the Metacycle, it was
+  switched on while the bus was busy, and the other adapter missed no frame. A frame can
+  still have been disturbed and repeated: the pulse of
+  [that moment](#the-moment-of-switching-on) wasn't measured.
+- That the log of nRF Connect can be converted. The tests use the format of a log in
+  [Nordic's forum](https://devzone.nordicsemi.com/).
+- The bus of other vehicles. For the Metacycle, 250 kbit/s is right, and the CAN
+  IDs `3ff` for the software and `3fe` for the controller come from the settings of the
+  Votol software.
+
+## Worth measuring
+
+- **Power-on.** The ESP32-S3
+  [datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf)
+  (version 2.2, table 2-2) lists a low pulse of about 60 µs on GPIO5 at power-up. Low
+  is what the transceiver sends as dominant. With an oscilloscope on G5 and between H
+  and L, and 60 ohms between H and L: switch on 20 times, press reset 20 times, and
+  slowly lower and raise the 5 V.
+- **Restarts.** The same measurement when the watchdog or low voltage restarts it.
+- **Silence.** Two other CAN devices exchange frames at 250 kbit/s. The adapter is set
+  to 125, 500 and 1000 and searches, for 10 minutes. The error counters of the others
+  must not change, and G5 must stay high.
+- The same while pressing reset, while flashing, and with test versions that crash and
+  that hang.
+- A bus that is held dominant for a minute at each bit rate must not restart the
+  adapter.

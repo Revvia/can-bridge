@@ -21,9 +21,9 @@ is only noticed by the checksum or by the time.
 
 **Other first bytes are dangerous.** `06` starts a firmware update. `01` turns off the
 throttle until the next restart. In the request for live values, `55` as the sixth byte is
-remote control and can turn the motor, and `55` as the eleventh stores the calibration. This
-firmware never makes any of them. It also refuses settings that have `55 AA AA` where a command would have it, in
-case the controller misses the first frame.
+remote control and can turn the motor, and `55` as the eleventh stores the calibration.
+This firmware never makes any of them. It also refuses settings that have `55 AA AA` where
+a command would have it, in case the controller misses the first frame.
 
 **An unfinished message is dangerous, too.** After the first frame of `07` or `09`, the
 controller takes everything on `3FF` as the rest of it, for half a second. When it missed the

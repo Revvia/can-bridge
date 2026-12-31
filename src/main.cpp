@@ -171,9 +171,9 @@ CommandResult execute(const Command &command, uint32_t client) {
     return CommandResult::UnknownCommand;
 }
 
-static_assert(kAnswerStart + kLiveSize <= 20, "Must fit into the smallest MTU");
-
 void sendControllerAnswer() {
+    static_assert(kAnswerStart + kLiveSize <= 20,
+                  "Live values must fit into the smallest MTU");
     static ControllerAnswer answer;
     static bool isWaiting = false;
     isWaiting = can.takeAnswer(answer) || isWaiting;
@@ -220,6 +220,7 @@ bool handleCommand() {
     uint8_t answer[kVersionAnswerSize];
     ByteWriter writer(answer);
     encodeAnswer(raw.length > 0 ? raw.data[0] : 0, result, kVersion, writer);
+    // It isn't tried again: the program notices that, and can ask again.
     ble.answer(answer, writer.size());
 
     return true;

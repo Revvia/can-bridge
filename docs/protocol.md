@@ -76,12 +76,13 @@ The answer is the first byte of the command with `80` added, then a result:
 | 11 | The controller refused the settings, and stored nothing |
 | 12 | Read the settings first, in this connection. Or the calibration in them can't be right. |
 | 13 | Another adapter talks to the controller. Only one can do that at a time. |
-| 14 | The message didn't get onto the bus completely, so the controller did nothing. Or its permission ended before it began. After a write, see [below](#the-controller). |
+| 14 | The message didn't get onto the bus completely, so the controller did nothing. Or its permission ended before it began. After a write, see [below](#commands-for-a-votol-controller). |
 | 15 | The MTU is too small for the settings |
 
-A command that isn't ok changes nothing, with two exceptions: after result 9, the controller
-may have done it, and result 8 throws away the filter that was begun. The one in use stays. A filter that was begun is also gone after
-disconnecting; the one in use stays until the next start.
+A command that isn't ok changes nothing, with two exceptions: after result 9, the
+controller may have done it, and result 8 throws away the filter that was begun. The one
+in use stays. A filter that was begun is also gone after disconnecting; the one in use
+stays until the next start.
 
 The answer to a successful version command continues with the firmware version (3 bytes),
 the version of the status format (1), the version of the frame format (1), how many
@@ -132,11 +133,12 @@ as result 9.
   byte first. It has to be one write, so it also needs an MTU of at least 125. The adapter
   only begins when it has everything, and the controller ignores a write that isn't
   complete. **Only write while the vehicle stands still: it turns the drive off.** `92 00`
-  means that the controller accepted the settings. It stores them after that, and only uses
-  some of them after a restart. Until then, reading gives back what was written, stored or
-  not. So only reading after a restart shows what was stored. **This is also true for a write that
-  failed (results 9, 11 and 14):** it stores nothing or everything, but until a restart,
-  reading can give a mix of old and new settings. Don't use that for another write.
+  means that the controller accepted the settings. It stores them after that, and only
+  uses some of them after a restart. Until then, reading gives back what was written,
+  stored or not. So only reading after a restart shows what was stored. **This is also
+  true for a write that failed (results 9, 11 and 14):** it stores nothing or everything,
+  but until a restart, reading can give a mix of old and new settings. Don't use that for
+  another write.
 - **`13`, restart:** the drive is off for about 4 seconds. `93 00` comes before that. Until
   the controller is back, reading gives result 9 or 14. When the motor turns, the controller
   does nothing and doesn't answer, so that is result 9, too.

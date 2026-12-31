@@ -585,6 +585,38 @@ void a_live_request_without_an_answer_is_followed_by_silence() {
     TEST_ASSERT_FALSE(t.send(frame));
 }
 
+void a_disturbed_read_says_who_disturbed() {
+    Talk t;
+    t.begin(Kind::ReadSettings);
+    t.sendAll();
+    t.hear(kRecordedLiveRequest[0], ControllerTalk::kRequestId);
+    t.expect(CommandResult::OtherAdapter);
+}
+
+void a_refusal_before_the_write_is_about_something_else() {
+    Talk t;
+    t.read();
+    t.begin(Kind::WriteSettings);
+    t.hear({0xaa, 0, 0, 0, 0, 0, 0, 0});
+    t.expectNothing();
+    TEST_ASSERT_EQUAL(17, t.sendAll().size());
+    t.hear(kRecordedWriteAnswer);
+    t.expect(CommandResult::Ok);
+}
+
+void half_of_an_answer_is_none() {
+    Talk t;
+    t.begin(Kind::ReadSettings);
+    t.sendAll();
+    // Later than the first frame may take, but not later than all of them
+    t.wait(ControllerTalk::kAnswerUs * 2 / 3);
+    t.hear(kRecordedRead[0]);
+    t.wait(ControllerTalk::kAnswerUs * 2 / 3);
+    t.expectNothing();
+    t.wait(ControllerTalk::kBlockUs);
+    t.expect(CommandResult::Damaged);
+}
+
 void a_disturbed_write_that_was_complete_is_unknown() {
     Talk t;
     t.read();
@@ -798,6 +830,9 @@ int main() {
     RUN_TEST(keeps_quiet_while_another_adapter_asks);
     RUN_TEST(the_times_fit_the_controller);
     RUN_TEST(a_live_request_without_an_answer_is_followed_by_silence);
+    RUN_TEST(a_disturbed_read_says_who_disturbed);
+    RUN_TEST(a_refusal_before_the_write_is_about_something_else);
+    RUN_TEST(half_of_an_answer_is_none);
     RUN_TEST(a_disturbed_write_that_was_complete_is_unknown);
     RUN_TEST(a_slow_write_ends_before_the_controller_forgets_it);
     RUN_TEST(a_request_that_waits_can_be_cancelled);
