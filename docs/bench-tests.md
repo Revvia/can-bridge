@@ -1,6 +1,6 @@
 # Tests at the desk, before the first vehicle
 
-Do these in order after [building](../README.md#installing). On 2026-12-31, tests 1, 2 and 13 passed. In test 13, one frame was received 65,512 times, until the USB CAN adapter was switched off. Tests 4 and 15 passed in part: pairing and recording with Revvia worked on a laptop with Linux, but not every detail was checked. The others have not been done yet. That was before the firmware was renamed, so repeat test 13 with a new build. Stop when a result is different.
+Do these in order after [building](../README.md#installing). On 2026-12-31, tests 1, 2 and 13 passed. In test 13, one frame was received 65,512 times, until the USB CAN adapter was switched off. Tests 4 and 15 passed in part: pairing and recording with Revvia worked on a laptop with Linux, but not every detail was checked. The others have not been done yet. Test 13 passed again with the renamed firmware. Repeat it with every new build. When nothing arrives, first unplug the USB CAN adapter from the computer, plug it in again and send the frame again. Stop when a result is different.
 
 1. **[Install](../README.md#installing)** with only USB-C connected, with the whole cable and not the cut one. It says `Hash of data verified`.
 2. **Unplug, put the AtomS3-Lite on the CAN base, connect USB-C again.** Leave the CAN terminal empty. The light pulses slowly in blue. Long red with short gaps means that the CAN hardware didn't start.

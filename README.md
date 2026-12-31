@@ -631,10 +631,11 @@ download. There is no WiFi and no update over the air.
 
 ## Untested
 
-These worked with the real parts on 2026-12-31: installing, pairing and recording with Revvia,
-[the cable](#the-cable), 65,512 frames in 21 seconds without a loss, and that the adapter
-doesn't acknowledge frames at 250 kbit/s. That was with the firmware before it was renamed to
-"Revvia CAN Bridge". The rest was only tested on a computer:
+These worked with the real parts on 2026-12-31: installing, pairing and recording with
+Revvia, [the cable](#the-cable), 65,512 frames in 21 seconds without a loss, and that the
+adapter doesn't acknowledge frames at 250 kbit/s. Most of it was with the firmware before
+it was renamed to "Revvia CAN Bridge". The renamed one was installed the same day, and it
+doesn't acknowledge frames either. The rest was only tested on a computer:
 
 - Everything else on the device: the other LED signals, forgetting the phones with the
   button, frames over USB, watchdog, memory use, running for more than 10 minutes
