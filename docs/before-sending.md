@@ -37,6 +37,8 @@ All of it exists and has tests, but only on a computer.
   is what the transceiver sends as dominant. With an oscilloscope on G5 and between H
   and L, and 60 ohms between H and L: switch on 20 times, press reset 20 times, and
   slowly lower and raise the 5 V.
+- **Restarts.** The same measurement when the watchdog or low voltage restarts it. Also worth
+  doing for version 1.
 - **Silence.** Two other CAN devices exchange frames at 250 kbit/s. The adapter is set
   to 125, 500 and 1000 and searches, for 10 minutes. The error counters of the others
   must not change, and G5 must stay high.

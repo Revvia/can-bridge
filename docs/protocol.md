@@ -123,13 +123,14 @@ there.
 
 ## Status
 
-43 bytes, once per second and after each command. Newer versions may add fields at
+43 bytes, once per second and after each command. After command `02`, it comes when the
+new bit rate or the search has begun. Newer versions may add fields at
 the end. Notifications need an MTU of at least 46, but it can always be read.
 
 | Offset | Size | |
 | --- | --- | --- |
 | 0 | 1 | Format, 1 |
-| 1 | 1 | Bits: `01` frames are started, `02` sending is allowed, `04` the MTU is too small for frames, `08` finding the bit rate, `10` checked that the hardware is in listen-only mode, `20` an ID filter is on, `40` it records all except the listed IDs |
+| 1 | 1 | Bits: `01` frames are started, `02` sending is allowed, `04` the MTU is too small for frames, `08` finding the bit rate, `10` the hardware confirmed listen-only mode when the bus was opened, `20` an ID filter is on, `40` it records all except the listed IDs |
 | 2 | 1 | Bus: 0 closed, 1 running, 2 bus-off |
 | 3 | 1 | Mode: 0 listen-only, 1 normal |
 | 4 | 2 | Bit rate in kbit/s |

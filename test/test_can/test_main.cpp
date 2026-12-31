@@ -28,7 +28,7 @@ struct Fixture {
         while (hardware.nowUs < end) {
             can.step();
             TEST_ASSERT_TRUE(hardware.controllerDrivesBus ||
-                             (hardware.pinIsOutput && hardware.pinLevel == 1));
+                             (hardware.pinIsOutput && hardware.pinIsHigh()));
             TEST_ASSERT_FALSE(hardware.pulledLow);
             drove = drove || hardware.controllerDrivesBus ||
                     (hardware.installed &&
@@ -52,6 +52,9 @@ void listens_silently_from_the_start() {
     const CanStats stats = f.can.stats();
     TEST_ASSERT_FALSE(f.drove);
     TEST_ASSERT_EQUAL(GPIO_NUM_8, hardware.outputPin);
+    TEST_ASSERT_EQUAL(0, hardware.transmitQueue);
+    TEST_ASSERT_EQUAL(0, TWAI.tec);
+    TEST_ASSERT_EQUAL(128, TWAI.rec);
     TEST_ASSERT_TRUE(stats.silent);
     TEST_ASSERT_FALSE(stats.normalMode);
     TEST_ASSERT_TRUE(stats.state == BusState::Running);
@@ -60,12 +63,50 @@ void listens_silently_from_the_start() {
 }
 
 void never_runs_when_the_chip_does_not_become_silent() {
+    for (bool FakeHardware::*problem :
+         {&FakeHardware::ignoresListenOnly, &FakeHardware::ignoresErrorCount,
+          &FakeHardware::startFails}) {
+        Fixture f;
+        f.run(100000);
+        TEST_ASSERT_TRUE(f.can.stats().silent);
+        hardware.*problem = true;
+        const int installs = hardware.installs;
+        f.can.setBitrate(250);
+        f.run(3 * kSecond);
+        TEST_ASSERT_TRUE(f.can.stats().state == BusState::Closed);
+        TEST_ASSERT_FALSE(f.can.stats().silent);
+        TEST_ASSERT_FALSE(hardware.installed);
+        TEST_ASSERT_FALSE(f.drove);
+        // It tries again, but only once per second.
+        TEST_ASSERT_INT_WITHIN(1, installs + 3, hardware.installs);
+    }
+}
+
+void says_that_a_change_is_still_to_come() {
     Fixture f;
-    hardware.ignoresListenOnly = true;
-    f.run(3 * kSecond);
-    TEST_ASSERT_TRUE(f.can.stats().state == BusState::Closed);
-    TEST_ASSERT_FALSE(hardware.installed);
-    TEST_ASSERT_FALSE(hardware.controllerDrivesBus);
+    hardware.traffic = false;
+    f.run(20000);
+    TEST_ASSERT_FALSE(f.can.stats().changing);
+    f.can.setBitrate(500);
+    TEST_ASSERT_TRUE(f.can.stats().changing);
+    f.can.step();
+    TEST_ASSERT_FALSE(f.can.stats().changing);
+    TEST_ASSERT_EQUAL(500, f.can.stats().bitrateKbit);
+    f.can.detectBitrate();
+    TEST_ASSERT_TRUE(f.can.stats().changing);
+    f.can.step();
+    TEST_ASSERT_FALSE(f.can.stats().changing);
+    TEST_ASSERT_TRUE(f.can.stats().detecting);
+    // Also when the CAN hardware doesn't start, or no status would come anymore.
+    hardware.startFails = true;
+    f.can.setBitrate(250);
+    f.can.step();
+    TEST_ASSERT_FALSE(f.can.stats().changing);
+    // One that is refused changes nothing.
+    while (f.can.setBitrate(250)) {
+    }
+    f.can.step();
+    TEST_ASSERT_FALSE(f.can.stats().changing);
 }
 
 void nothing_a_client_does_ends_the_silence() {
@@ -378,6 +419,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(listens_silently_from_the_start);
     RUN_TEST(never_runs_when_the_chip_does_not_become_silent);
+    RUN_TEST(says_that_a_change_is_still_to_come);
     RUN_TEST(nothing_a_client_does_ends_the_silence);
     RUN_TEST(opens_for_sending_only_with_a_proven_rate);
     RUN_TEST(changing_the_rate_ends_sending);

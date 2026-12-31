@@ -21,13 +21,22 @@ struct twai_message_t {
 
 struct FakeHardware {
     uint64_t nowUs = 1000000;
-    // What the transceiver's input is connected to: the controller, or an ordinary
-    // pin with this level. After power-on it isn't an output and low.
+    // What the transceiver's input is connected to: the controller, or something
+    // else with this level. After power-on it isn't an output and low.
     bool controllerDrivesBus = false;
     int pinLevel = 0;
+    int pinSignal = -1;
+    bool pinInverted = false;
     bool pinIsOutput = false;
-    // Whether it was connected to an ordinary pin that was low
+    // Whether it was an output that wasn't high, other than by the controller
     bool pulledLow = false;
+
+    // Only an ordinary output that isn't inverted has the level that was set.
+    bool pinIsHigh() const;
+    void pinChanged() {
+        pulledLow = pulledLow ||
+                    (pinIsOutput && !controllerDrivesBus && !pinIsHigh());
+    }
     // The installed driver
     bool installed = false;
     int installs = 0;
@@ -39,6 +48,12 @@ struct FakeHardware {
     uint32_t overrun = 0;
     bool busOff = false;
     bool ignoresListenOnly = false;
+    bool ignoresErrorCount = false;
+    bool startFails = false;
+    uint32_t transmitQueue = 0;
+    // The driver's start leaves the reset mode, in which nothing is heard. The
+    // error counters and the mode can only be changed in it.
+    bool inReset = true;
     // The bus. Every frame takes a millisecond. At another bit rate there are
     // errors instead.
     int busKbit = 250;
@@ -71,20 +86,28 @@ struct gpio_config_t {
     int mode;
     int pull_up_en;
 };
+inline bool FakeHardware::pinIsHigh() const {
+    return pinSignal == SIG_GPIO_OUT_IDX && !pinInverted && pinLevel == 1;
+}
 inline void gpio_set_level(gpio_num_t pin, int level) {
     if (pin == GPIO_NUM_5) {
         hardware.pinLevel = level;
+        hardware.pinChanged();
     }
 }
 inline void gpio_config(gpio_config_t *config) {
     if (config->pin_bit_mask == 1ULL << GPIO_NUM_5) {
         hardware.pinIsOutput = config->mode == GPIO_MODE_OUTPUT;
+        hardware.pinChanged();
     }
 }
-inline void esp_rom_gpio_connect_out_signal(gpio_num_t pin, int, bool, bool) {
+inline void esp_rom_gpio_connect_out_signal(gpio_num_t pin, int signal,
+                                            bool inverted, bool inverted2) {
     if (pin == GPIO_NUM_5) {
         hardware.controllerDrivesBus = false;
-        hardware.pulledLow = hardware.pulledLow || hardware.pinLevel == 0;
+        hardware.pinSignal = signal;
+        hardware.pinInverted = inverted || inverted2;
+        hardware.pinChanged();
     }
 }
 
@@ -139,19 +162,30 @@ struct twai_dev_t {
     struct {
         int lom;
     } mode_reg;
+    uint32_t tec;
     uint32_t rec;
 };
 inline twai_dev_t TWAI;
 
-inline void twai_ll_enter_reset_mode(twai_dev_t *) {}
-inline void twai_ll_exit_reset_mode(twai_dev_t *) {}
-inline void twai_ll_set_mode(twai_dev_t *device, twai_mode_t mode) {
-    device->mode_reg.lom =
-        mode == TWAI_MODE_LISTEN_ONLY && !hardware.ignoresListenOnly;
+inline void twai_ll_enter_reset_mode(twai_dev_t *) {
+    hardware.inReset = true;
 }
-inline void twai_ll_set_tec(twai_dev_t *, uint32_t) {}
+inline void twai_ll_exit_reset_mode(twai_dev_t *) { hardware.inReset = false; }
+inline void twai_ll_set_mode(twai_dev_t *device, twai_mode_t mode) {
+    if (hardware.inReset) {
+        device->mode_reg.lom =
+            mode == TWAI_MODE_LISTEN_ONLY && !hardware.ignoresListenOnly;
+    }
+}
+inline void twai_ll_set_tec(twai_dev_t *device, uint32_t count) {
+    if (hardware.inReset) {
+        device->tec = count;
+    }
+}
 inline void twai_ll_set_rec(twai_dev_t *device, uint32_t count) {
-    device->rec = count;
+    if (hardware.inReset && !hardware.ignoresErrorCount) {
+        device->rec = count;
+    }
 }
 inline uint32_t twai_ll_get_rec(twai_dev_t *device) { return device->rec; }
 inline uint32_t twai_ll_get_and_clear_intrs(twai_dev_t *) { return 0; }
@@ -203,6 +237,10 @@ inline esp_err_t twai_driver_install(const twai_general_config_t *general,
     hardware.missed = 0;
     hardware.overrun = 0;
     hardware.busOff = false;
+    hardware.transmitQueue = general->tx_queue_len;
+    hardware.inReset = true;
+    // As if something was left over from before
+    TWAI = {{0}, 7, 0};
     hardware.controllerDrivesBus = general->tx == GPIO_NUM_5;
 
     return ESP_OK;
@@ -212,7 +250,15 @@ inline esp_err_t twai_driver_uninstall() {
 
     return ESP_OK;
 }
-inline esp_err_t twai_start() { return ESP_OK; }
+inline esp_err_t twai_start() {
+    if (hardware.startFails) {
+        return ESP_FAIL;
+    }
+
+    hardware.inReset = false;
+
+    return ESP_OK;
+}
 inline esp_err_t twai_stop() { return ESP_OK; }
 inline esp_err_t twai_receive(twai_message_t *message, TickType_t wait) {
     if (!hardware.waiting.empty()) {
@@ -227,7 +273,7 @@ inline esp_err_t twai_receive(twai_message_t *message, TickType_t wait) {
 
     hardware.nowUs += 1000;
 
-    if (!hardware.traffic) {
+    if (!hardware.traffic || hardware.inReset) {
         return ESP_FAIL;
     }
 

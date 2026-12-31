@@ -25,7 +25,6 @@ jobs:
       - run: pip install platformio==6.1.18
       - run: python3 -m unittest discover tools
       - run: pio test -e native -e nimble
-      - run: pio run
       - run: tools/package.py
       # The rules about pairing only work when the library calls these functions.
       - name: Check that the library asks about pairing

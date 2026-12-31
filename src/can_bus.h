@@ -21,6 +21,8 @@ struct CanStats {
     bool silent = false;
     bool normalMode = false;
     bool detecting = false;
+    // A new bit rate or a search was accepted, but the task hasn't begun it yet.
+    bool changing = false;
     uint16_t bitrateKbit = kDefaultBitrateKbit;
     uint8_t txErrors = 0;
     uint8_t rxErrors = 0;
@@ -88,8 +90,9 @@ private:
     };
 
     static void run(void *self);
+    bool requestRate(const Request &request);
     bool mayBeNormal(uint64_t nowUs);
-    void handleRequests(uint64_t nowUs);
+    bool handleRequests(uint64_t nowUs);
     void transmit(const CanFrame &frame);
     void receive();
     void checkDriver(uint64_t nowUs);

@@ -87,15 +87,25 @@ CanStats CanBus::stats() {
 }
 
 bool CanBus::setBitrate(uint16_t kbit) {
-    const Request request = {Request::Kind::SetBitrate, kbit, {}};
-
-    return xQueueSend(requests_, &request, 0) == pdTRUE;
+    return requestRate({Request::Kind::SetBitrate, kbit, {}});
 }
 
 bool CanBus::detectBitrate() {
-    const Request request = {Request::Kind::Detect, 0, {}};
+    return requestRate({Request::Kind::Detect, 0, {}});
+}
 
-    return xQueueSend(requests_, &request, 0) == pdTRUE;
+// With the lock held, so that the task can't be done with it before this says that
+// it is still to come.
+bool CanBus::requestRate(const Request &request) {
+    std::lock_guard<std::mutex> guard(mutex_);
+
+    if (xQueueSend(requests_, &request, 0) != pdTRUE) {
+        return false;
+    }
+
+    stats_.changing = true;
+
+    return true;
 }
 
 bool CanBus::send(const CanFrame &frame, const TransmitGate &gate) {
@@ -161,7 +171,7 @@ void CanBus::step() {
         close(BusState::Closed);
     }
 
-    handleRequests(nowUs);
+    const bool changed = handleRequests(nowUs);
     const bool wantNormal = mayBeNormal(nowUs);
 
     if (open_ && normal_ != wantNormal) {
@@ -170,6 +180,11 @@ void CanBus::step() {
 
     if (!open_ && nowUs >= retryAtUs_ && !open(wantNormal)) {
         retryAtUs_ = nowUs + kRetryUs;
+    }
+
+    if (changed) {
+        std::lock_guard<std::mutex> guard(mutex_);
+        stats_.changing = false;
     }
 
     if (!open_) {
@@ -182,8 +197,10 @@ void CanBus::step() {
     detect(now());
 }
 
-void CanBus::handleRequests(uint64_t nowUs) {
+// Returns true when the bit rate has to be opened again.
+bool CanBus::handleRequests(uint64_t nowUs) {
     Request request;
+    bool changed = false;
 
     while (xQueueReceive(requests_, &request, 0) == pdTRUE) {
         if (request.kind == Request::Kind::Send) {
@@ -191,6 +208,7 @@ void CanBus::handleRequests(uint64_t nowUs) {
             continue;
         }
 
+        changed = true;
         close(BusState::Closed);
         retryAtUs_ = 0;
         proof_.reset();
@@ -208,6 +226,8 @@ void CanBus::handleRequests(uint64_t nowUs) {
             bitrateKbit_ = request.bitrateKbit;
         }
     }
+
+    return changed;
 }
 
 // One at a time, and without repeating it when it fails.

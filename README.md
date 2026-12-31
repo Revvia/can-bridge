@@ -11,7 +11,7 @@ motorcycle, a scooter, a go-kart or something homemade.
 
 Version 1 only listens:
 
-- The firmware can't send, acknowledge or disturb anything on the bus. The one
+- The firmware can't send, acknowledge or disturb anything on the bus. The one known
   exception is [the moment of switching on](#the-moment-of-switching-on).
 - It records frames with their time, and streams them over Bluetooth and USB.
 - It counts everything that got lost.
@@ -88,8 +88,7 @@ Then, in the folder of this project. **If `pio` isn't found, write
 ```sh
 pio test -e native -e nimble          # tests, no hardware needed
 python3 -m unittest discover tools    # tests of the Python programs
-pio run                               # build
-pio run -t upload                     # install
+pio run -t upload                     # build and install
 ```
 
 **It worked** when the text says `Hash of data verified` and ends with `SUCCESS`, and then
@@ -103,8 +102,8 @@ interrupted, because this mode is built into the chip.
 
 ### One file for everything
 
-`tools/package.py` joins the build into `dist/can-bridge-atoms3-lite.bin`, and prints its
-SHA-256. This one file goes to address 0. On Linux:
+`tools/package.py` builds the firmware as one file, `dist/can-bridge-atoms3-lite.bin`, and
+prints its SHA-256. This one file goes to address 0. On Linux:
 
 ```sh
 pio pkg exec -p tool-esptoolpy -- esptool.py --chip esp32s3 \
@@ -152,20 +151,31 @@ the CAN terminal:
 Do this before the adapter touches a vehicle. It needs a small bus on the desk: H to H,
 L to L, and about 60 ohms between H and L (two resistors of 120 ohms).
 
-**With only one USB CAN adapter** and a program such as
-[cangaroo](https://github.com/OpenAutoDiagLabs/CANgaroo) on Linux, you can check that
-this adapter doesn't acknowledge:
+**With only one USB CAN adapter** you can check that this adapter doesn't acknowledge. A
+sender repeats a frame until somebody acknowledges it, and this adapter counts what it
+hears. So it doesn't matter whether the program for the USB CAN adapter reports errors; many
+don't, and just show the frame as sent.
 
-1. Set the USB CAN adapter to 250 kbit/s, in its normal mode, and send a frame.
-2. This adapter's LED must show some green or red, so it hears something.
-3. The USB CAN adapter must report that nobody acknowledged: an error, or a frame that
-   is never finished. If sending succeeds, this adapter is **not** silent.
+1. Set the USB CAN adapter to 250 kbit/s, in its normal mode, with automatic repeating on.
+   For most of them that is the default.
+2. Send **one single** frame. Nothing else may be on this bus.
+3. Read the status of this adapter twice, some seconds apart. The number of received frames
+   is in bytes 10 to 13, the lowest first.
+   - **It keeps growing:** nobody acknowledges. That is good. The LED shows green or red.
+   - **It grew by exactly 1:** probably this adapter acknowledged, so it is **not**
+     silent. First make sure that repeating is on: without this adapter's cable, the USB
+     CAN adapter must keep sending, which its light may show. Don't connect it to a vehicle.
+   - **It stays the same:** this adapter hears nothing, and the test says nothing.
+4. Disconnect the USB CAN adapter to end the repeating.
 
-What one USB CAN adapter can't show is whether this adapter sends error frames at a
-wrong bit rate, or what happens while it is switched on. That needs one of these:
+What this can't show is whether this adapter sends **error frames** at a wrong bit rate, or
+what happens while it is switched on. The first is the bug that the
+[firmware works around](#listening-only). Without one of the following, it rests on the
+code and its tests alone:
 
-- **a second CAN device**: the two exchange frames at 250 kbit/s, and this adapter is
-  set to 500 (`02 F4 01`). Their error counters must stay the same.
+- **a second CAN device, and one of the two shows its error counters**: they exchange
+  frames at 250 kbit/s, and this adapter is set to 500 (`02 F4 01`). The error counters must
+  stay the same.
 - **an oscilloscope** on pin G5, where the adapter would send: it must stay high, except
   for a short pulse [while it is switched on](#the-moment-of-switching-on).
 
@@ -479,6 +489,11 @@ adapter can disturb the bus for this moment: at 250 kbit/s that is about 15 bits
 to destroy a frame, which the others then repeat. Whether the pulse really reaches the
 bus wasn't measured. The transceiver gets its own supply at the same time.
 
+After every other restart, for example by the watchdog or when the 5 V drop too low, G5 is
+not driven for a moment either. By the transceiver's datasheet that is harmless: an open
+input means silent, and it ends a signal by itself that lasts too long, after less than a
+millisecond. That wasn't measured.
+
 That is why the adapter must only be connected, switched on, reset and flashed while the
 vehicle is parked. It should stay on for the whole recording.
 
@@ -543,7 +558,7 @@ and G39 are not connected in the base.
 - `src/ble_link`: the Bluetooth service
 - `src/main.cpp`: connects everything
 - `tools/ble2candump.py`: converts a saved Bluetooth recording
-- `tools/package.py`: joins the build into one file for installing, and refuses it without
+- `tools/package.py`: builds one file for installing, and refuses it without
   room for two copies, which a later update over Bluetooth needs
 - [docs/protocol.md](docs/protocol.md): everything about the Bluetooth service, for other
   programs

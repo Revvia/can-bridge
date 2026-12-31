@@ -1,11 +1,19 @@
 """Run with: python3 -m unittest discover tools"""
 
+import hashlib
 import unittest
 
 import package
 
-BOOTLOADER = bytes([0xE9, 3, 2, 0x3F]) + bytes(8) + b"\x09\x00" + bytes(100)
-APP = bytes([0xE9, 5, 2, 0x3F]) + bytes(8) + b"\x09\x00" + b"app".ljust(200)
+
+def program(content, size=0x3F, chip=9):
+    image = bytes([0xE9, 3, 2, size]) + bytes(8) + bytes([chip, 0]) + content
+
+    return image + hashlib.sha256(image).digest()
+
+
+BOOTLOADER = program(bytes(100))
+APP = program(b"app" * 50)
 SELECTOR = b"\x01" * 0x2000
 
 
@@ -50,17 +58,18 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(self.join(layout=more)[0x10000:], APP)
 
     def test_refuses_other_chips_and_damaged_files(self):
-        other = APP[:12] + b"\x05\x00" + APP[14:]
-        self.assert_refused("ESP32-S3", app=other)
+        self.assert_refused("ESP32-S3", app=program(bytes(100), chip=5))
+        self.assert_refused("firmware is damaged", app=APP[:-1])
+        self.assert_refused("bootloader is damaged", bootloader=BOOTLOADER + b"\0")
         self.assert_refused("firmware isn't a program", app=b"")
         self.assert_refused("bootloader isn't a program", bootloader=bytes(100))
 
     def test_refuses_another_flash_size(self):
-        self.assert_refused("8 MB", bootloader=BOOTLOADER[:3] + b"\x2f" + BOOTLOADER[4:])
+        self.assert_refused("8 MB", bootloader=program(bytes(100), size=0x2F))
 
     def test_refuses_parts_that_are_too_large(self):
-        self.assert_refused("before 0x8000", bootloader=BOOTLOADER.ljust(0x8001))
-        self.assert_refused("too large", app=APP.ljust(0x330001))
+        self.assert_refused("before 0x8000", bootloader=program(bytes(0x8000)))
+        self.assert_refused("too large", app=program(bytes(0x330000)))
 
 
 if __name__ == "__main__":

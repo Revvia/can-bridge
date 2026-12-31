@@ -110,6 +110,9 @@ void BleLink::linkEnded() { forgetClient(); }
 
 // What one client wanted must not happen with another one, or without any.
 void BleLink::forgetClient() {
+    // The library answers a read that doesn't begin at the start without asking
+    // onRead(). So nothing may be left from another client.
+    status_->setValue(nullptr, 0);
     mtu_ = BLE_ATT_MTU_DFLT;
     statusWanted_ = false;
     framesWanted_ = false;

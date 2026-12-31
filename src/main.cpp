@@ -420,7 +420,8 @@ void loop() {
     printFrames(stats);
     updateLed(stats, nowUs);
 
-    if (nowUs >= statusAtUs) {
+    // After a command it waits a moment for the new bit rate, so that it isn't old.
+    if (nowUs >= statusAtUs && !stats.changing) {
         statusAtUs = nowUs + kStatusIntervalUs;
         publishStatus(stats, nowUs);
     }

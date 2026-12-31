@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Joins the built firmware into one file that can be installed over USB-C.
 
-usage: pio run && tools/package.py
+usage: tools/package.py
 
-Writes dist/can-bridge-atoms3-lite.bin and its SHA-256. The file belongs at address 0
+Builds the firmware, writes dist/can-bridge-atoms3-lite.bin and prints its SHA-256. The
+file belongs at address 0
 of the flash. It fills the gap where paired phones are stored, so installing it
 forgets them.
 
@@ -14,7 +15,9 @@ with another layout is refused.
 
 import hashlib
 import os
+import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -61,7 +64,7 @@ def partitions(table):
 
 
 def check_image(name, image):
-    """The start of every program for this chip: magic, segments, mode, size, chip."""
+    """Looks at the header and at the hash of all the rest, which is at the end."""
     if len(image) < 24 or image[0] != 0xE9:
         raise BadBuild(f"{name} isn't a program for an ESP32")
 
@@ -70,6 +73,9 @@ def check_image(name, image):
 
     if image[3] >> 4 != FLASH_8_MB:
         raise BadBuild(f"{name} isn't for 8 MB of flash")
+
+    if hashlib.sha256(image[:-32]).digest() != image[-32:]:
+        raise BadBuild(f"{name} is damaged or incomplete")
 
 
 def join(bootloader, table, selector, app):
@@ -100,8 +106,17 @@ def join(bootloader, table, selector, app):
     return result
 
 
+def build():
+    pio = shutil.which("pio") or CORE / "penv/bin/pio"
+
+    if subprocess.run([pio, "run", "--project-dir", PROJECT]).returncode != 0:
+        raise BadBuild("The build failed")
+
+
 def main():
     try:
+        # Always, so that an old build isn't taken by mistake
+        build()
         image = join(
             (BUILD / "bootloader.bin").read_bytes(),
             (BUILD / "partitions.bin").read_bytes(),
@@ -109,7 +124,7 @@ def main():
             (BUILD / "firmware.bin").read_bytes(),
         )
     except FileNotFoundError as error:
-        sys.exit(f"{error.filename} is missing. Run this first: pio run")
+        sys.exit(f"{error.filename} is missing. The README explains it under Installing.")
     except BadBuild as error:
         sys.exit(str(error))
 
