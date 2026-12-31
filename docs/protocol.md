@@ -3,7 +3,7 @@
 For programs that talk to the adapter. The [README](../README.md) explains what it does.
 Bytes that are written like `C3` are hexadecimal; other numbers are decimal.
 
-The adapter advertises as "BLE Adapter" and has one service, which it doesn't advertise.
+The adapter advertises as "Revvia CAN Bridge" and has one service, which it doesn't advertise.
 One phone can be connected. All numbers have the lowest byte first.
 
 | | UUID | |
@@ -23,7 +23,7 @@ In a web page with Web Bluetooth:
 
 ```js
 const device = await navigator.bluetooth.requestDevice({
-    filters: [{ name: "BLE Adapter" }],
+    filters: [{ name: "Revvia CAN Bridge" }],
     optionalServices: ["66672b05-00fb-4821-8b46-04de55caecf4"],
 });
 ```

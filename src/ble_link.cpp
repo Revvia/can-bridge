@@ -12,9 +12,9 @@
 
 namespace {
 
-// Says nothing about the vehicle or its owner. The service isn't advertised, so
-// that only someone who connects can learn what this is.
-constexpr char kName[] = "BLE Adapter";
+// Revvia looks for exactly this name. Everybody near can read it, so it says nothing
+// about the vehicle or its owner. The service isn't advertised.
+constexpr char kName[] = "Revvia CAN Bridge";
 constexpr char kService[] = "66672b05-00fb-4821-8b46-04de55caecf4";
 constexpr char kStatus[] = "a7cbf861-3ae6-41d6-9f03-8ccd1135b6b8";
 constexpr char kFrames[] = "2ec34966-91c5-486c-bf1b-13dad0a9e9ac";

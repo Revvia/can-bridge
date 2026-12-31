@@ -145,7 +145,7 @@ may be connected. Other USB devices can't be chosen by mistake.
 ### Installing again
 
 Repeat the steps from step 3. **That also forgets all paired phones**, so remove
-"BLE Adapter" in the phone's Bluetooth settings afterwards, and pair again.
+"Revvia CAN Bridge" in the phone's Bluetooth settings afterwards, and pair again.
 
 To keep the paired phones, use `pio run -t upload` in step 7. It builds and installs, and
 ends with `SUCCESS`.
@@ -164,7 +164,7 @@ the CAN terminal:
 3. **Hold the large button on top, not the small one on the side, for 3 seconds until the
    LED blinks in cyan** (blue-green), once per second. Release it. You now have 60
    seconds.
-4. In the app, connect to **"BLE Adapter"** and read the status characteristic (the
+4. In the app, connect to **"Revvia CAN Bridge"** and read the status characteristic (the
    table with the long numbers is in [the protocol](docs/protocol.md)). The phone asks
    whether to pair. Accept. There is no code.
 5. The LED is **green for 2 seconds**: this phone is paired. Then it is steady blue:
@@ -179,7 +179,7 @@ the CAN terminal:
 7. Write `01` to the command characteristic with notifications turned on. The answer
    begins with `81 00`.
 8. Hold the button for 10 seconds, until the LED is **white**. All phones are forgotten.
-   Also remove "BLE Adapter" in the phone's Bluetooth settings, and pair again.
+   Also remove "Revvia CAN Bridge" in the phone's Bluetooth settings, and pair again.
 
 ### Is it really silent?
 
@@ -344,7 +344,7 @@ for nRF Connect, which shows every detail.
 
 1. The vehicle is parked and switched off. Connect the adapter to it, then switch the
    vehicle on. Without power, the controller says nothing.
-2. In nRF Connect, connect to "BLE Adapter". On Android, **request an MTU of 517**. With
+2. In nRF Connect, connect to "Revvia CAN Bridge". On Android, **request an MTU of 517**. With
    the smallest MTU, frames don't fit and nothing is sent.
 3. Turn on notifications of the command characteristic, the status and the frames.
 4. The LED should flicker in green. When it blinks red, the bit rate is wrong: write
@@ -507,8 +507,8 @@ What remains:
   can't connect anymore.
 - If a stranger's device pairs first, yours fails. Then hold the button for 10 seconds
   to forget all phones, and start again.
-- Anyone near can see that a device named "BLE Adapter" is there, and recognize it again
-  by its Bluetooth address. A changing address would be more private, but could break
+- Anyone near can see that a device named "Revvia CAN Bridge" is there, and recognize it
+  again by its Bluetooth address. A changing address would be more private, but could break
   reconnecting from a web page in Chrome.
 - A stranger can take the only connection for some seconds, again and again. This can
   lock you out as long as they are near, but they get nothing.
