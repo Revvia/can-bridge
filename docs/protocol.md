@@ -48,11 +48,15 @@ command and wait for its answer before the next.
 | `03`, history (1 byte) | Start the frames. History 0 begins now, 1 begins with the oldest frame in memory. |
 | `04` | Stop the frames. Recording into memory continues. |
 | `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. |
-| `06`, mode (1 byte), seconds (1 byte) | Mode 0 with 0 seconds only listens. Mode 1 with 1 to 60 seconds asks to allow sending, which version 1 always refuses. |
+| `06`, mode (1 byte), seconds (1 byte) | What may be sent. Mode 0 with 0 seconds: nothing, the adapter only listens. Mode 2 with 0 seconds: reading, until this phone disconnects. Mode 1 with 1 to 60 seconds: also writing, for this long. Modes 1 and 2 need [a press on the button](#allowing-to-send). |
 | `07` | Record all IDs. This also ends a filter that was only begun. |
 | `08`, mode (1 byte) | Begin a filter. Mode 0 records only the listed IDs, mode 1 records all except the listed IDs. |
 | `09`, type (1 byte), first ID (4 bytes), last ID (4 bytes) | Add a range to the filter that was begun, up to 32. Type 0 is standard, 1 is extended. Both IDs belong to the range. A single ID is a range with the same ID twice. |
 | `0A`, number of ranges (1 byte) | Use the filter that was begun. The number must be right, so that no range is missing. 0 is only possible in mode 1, and means that everything is recorded. |
+| `10` | Read the settings of [a Votol controller](#commands-for-a-votol-controller) |
+| `11`, kind (1 byte) | Read its live values |
+| `12`, settings (119 bytes), checksum (2 bytes) | Write its settings |
+| `13` | Restart it |
 
 The answer is the first byte of the command with `80` added, then a result:
 
@@ -63,10 +67,17 @@ The answer is the first byte of the command with `80` added, then a result:
 | 2 | Wrong length |
 | 3 | Wrong value |
 | 4 | Busy, or the bit rate can't change while sending is allowed |
-| 5 | Nothing may be sent |
+| 5 | Nothing may be sent. Only version 1 answers this. |
 | 6 | The button must be pressed first |
-| 7 | The bit rate isn't proven: too few frames without errors just now |
+| 7 | The bit rate isn't proven: too few frames without errors just now. Or it isn't 250 kbit/s, the only one that Votol controllers have. |
 | 8 | The filter wasn't begun, is full, has another number of ranges, or is an empty list of the only IDs to record. Begin again. |
+| 9 | The controller didn't answer. After a write, it isn't known whether it stored the settings: read them. |
+| 10 | The answer of the controller is damaged or incomplete |
+| 11 | The controller refused the settings, and stored nothing |
+| 12 | Read the settings first, in this connection. Or the calibration in them can't be right. |
+| 13 | Another adapter talks to the controller. Only one can do that at a time. |
+| 14 | The message didn't get onto the bus, so the controller did nothing |
+| 15 | The MTU is too small for the settings |
 
 A command that isn't ok changes nothing, except that result 8 throws away the filter that
 was begun. The one in use stays. A filter that was begun is also gone after
@@ -75,8 +86,54 @@ disconnecting; the one in use stays until the next start.
 The answer to a successful version command continues with the firmware version (3 bytes),
 the version of the status format (1), the version of the frame format (1), how many
 frames fit in the memory (2), how many ranges fit in the filter (1) and the features (4):
-`81 00 01 00 00 01 C3 00 10 20 03 00 00 00` is version 1.0.0, status format 1, frame format
-`C3`, 4096 frames, 32 ranges and the features 0 and 1.
+`81 00 02 00 00 01 C3 00 10 20 0F 00 00 00` is version 2.0.0, status format 1, frame format
+`C3`, 4096 frames, 32 ranges and the features 0 to 3.
+
+### Allowing to send
+
+The adapter sends nothing until somebody presses its button:
+
+1. Ask the user to **press the large button briefly**.
+2. Within 15 seconds, write `06 02 00` for reading, or `06 01 3C` for writing for 60 seconds.
+   Before the press, the answer is result 6. Asking again every second is fine.
+
+Reading includes the settings and live values. It stays allowed until this phone
+disconnects. Writing needs a press of its own each time. While it is allowed, another
+press ends everything, reading too.
+
+While something is allowed, the adapter takes part in the bus: it also confirms the
+frames of others. Changing the bit rate then gives result 4.
+
+### Commands for a Votol controller
+
+These are for controllers that talk like the one in the Sondors Metacycle, at 250 kbit/s.
+[The controller's messages](controller.md) has what is on the bus. **Their answer only
+comes when the controller answered,** after at most 4 seconds. Until then, another one of
+them gets result 4. All other commands work in between.
+
+- **`10`, settings:** the answer is `90 00` and the 119 bytes
+  [as the controller sends them](controller.md#the-settings). It needs an MTU of at least
+  124.
+- **`11`, live values:** kind `00` begins with the voltage and current of the battery, `08`
+  with the current of the motor's axes, `10` with their voltage. The answer is `91 00` and
+  [17 bytes](controller.md#live-values). The controller also needs its own calibration in
+  this request. The adapter takes it from the settings that it read, so read those first.
+- **`12`, write:** the settings in the same order, then their CRC-16/XMODEM with the low
+  byte first. It has to be one write, so it also needs an MTU of at least 125. The adapter
+  only begins when it has everything, so a lost connection can't leave half of it behind.
+  `92 00` means that the controller accepted them. It stores them after that, and only
+  uses some of them after a restart.
+- **`13`, restart:** the drive is off for about 4 seconds. The controller refuses while the
+  motor turns. In the first 3.5 seconds after a write, the result is 4, because the
+  controller may still be storing.
+
+There are no commands for remote control, for storing a calibration, or for a firmware
+update, and none that sends a frame of your choice.
+
+**The adapter doesn't check whether settings make sense.** A Votol controller takes almost
+any value, and a wrong one can damage it, or keep it from working. In the settings, brand 15
+and the port function that selects another CAN channel are special: they can lock the
+settings, or make the controller unreachable for this adapter.
 
 ### Features
 
@@ -89,6 +146,7 @@ number with a bit for each:
 | 0 | `01` | can find the bit rate: command `02` with 0 |
 | 1 | `02` | can send the frames in its memory: command `03` with history 1 |
 | 2 | `04` | has firmware that can send on the CAN bus. Version 1 never has this. Whether sending is allowed now is in the status. |
+| 3 | `08` | has the commands `10` to `13` for a Votol controller |
 
 Without feature 0, the answer to `02 00 00` is result 3, and without feature 1 the answer to
 `03 01` is. Nothing changes then: the bit rate stays, and the frames don't start.
@@ -123,9 +181,9 @@ there.
 
 ## Status
 
-43 bytes, once per second and after each command. After command `02`, it comes when the
+44 bytes, once per second and after each command. After command `02`, it comes when the
 new bit rate or the search has begun. Newer versions may add fields at
-the end. Notifications need an MTU of at least 46, but it can always be read.
+the end. Notifications need an MTU of at least 47, but it can always be read.
 
 | Offset | Size | |
 | --- | --- | --- |
@@ -145,6 +203,7 @@ the end. Notifications need an MTU of at least 46, but it can always be read.
 | 30 | 8 | Microseconds since the start |
 | 38 | 1 | Ranges in the ID filter, up to 32. 0 when everything is recorded |
 | 39 | 4 | Frames that the ID filter left out |
+| 43 | 1 | For how many seconds settings may still be written. 0 when they may not. Version 1 doesn't have this byte. |
 
 ## Frames
 

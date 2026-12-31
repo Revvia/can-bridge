@@ -5,7 +5,7 @@
 void encodeStatus(const Status &status, uint8_t (&out)[kStatusSize]) {
     ByteWriter writer(out);
     writer.u8(kStatusVersion);
-    writer.u8((status.streaming ? 0x01 : 0) | (status.armed ? 0x02 : 0) |
+    writer.u8((status.streaming ? 0x01 : 0) | (status.maySend ? 0x02 : 0) |
               (status.mtuTooSmall ? 0x04 : 0) | (status.detecting ? 0x08 : 0) |
               (status.silent ? 0x10 : 0) |
               (status.filterMode != FilterMode::Everything ? 0x20 : 0) |
@@ -24,4 +24,5 @@ void encodeStatus(const Status &status, uint8_t (&out)[kStatusSize]) {
     writer.u64(status.uptimeUs);
     writer.u8(status.filterSize);
     writer.u32(status.leftOut);
+    writer.u8(status.secondsToWrite);
 }

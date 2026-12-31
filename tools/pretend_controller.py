@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Plays a Votol controller on a desk, to try reading and writing without a vehicle.
+
+usage: tools/pretend_controller.py [--port /dev/ttyACM0]
+
+Needs a CANable 2 with its serial (slcan) firmware, on Linux or macOS. Connect its H, L
+and ground with the adapter's, and nothing else. NEVER USE THIS ON A VEHICLE. It listens
+first, and stops when anything is there. End it with Ctrl+C.
+
+It has the settings of a Sondors Metacycle that were recorded on 2026-12-31. It keeps
+what is written, checks the checksum like the real one, and shows every request.
+"""
+
+import argparse
+import contextlib
+import glob
+import os
+import re
+import select
+import sys
+import termios
+import time
+import tty
+
+REQUEST = 0x3FF
+ANSWER = 0x3FE
+MARK = bytes.fromhex("55aaaa")
+SETTINGS = bytes.fromhex(
+    "00025c033a020a7800e826260200000000fa00506464b80be02e7017042508781e0a7800"
+    "8cafb469005424d4240a701023000004cc0ce803b004515a142c01881328000a00c000c0"
+    "80c80bc025c011c300c000580000c00fc08ac009c210c107c200c092cb003ac70fdf52ff"
+    "000000005100d205000000"
+)
+# What the controller ignores when it is written
+IGNORED = [0, 13, 14, 15, 16, 49, 50, 84, 101, *range(112, 119)]
+# After this long without the next frame, a write is forgotten.
+UNFINISHED = 0.5
+RESTARTING = 1.8
+
+
+def crc16(data):
+    """CRC-16/XMODEM"""
+    crc = 0
+
+    for byte in data:
+        crc ^= byte << 8
+
+        for _ in range(8):
+            crc = (crc << 1) ^ 0x1021 if crc & 0x8000 else crc << 1
+            crc &= 0xFFFF
+
+    return crc
+
+
+def frames_of(message):
+    return [message[i : i + 8] for i in range(0, len(message), 8)]
+
+
+class Controller:
+    """Understands the frames that are sent to a controller, and answers them."""
+
+    def __init__(self, say=print):
+        self.say = say
+        self.stored = SETTINGS
+        # What reading gives, until the next restart
+        self.shown = SETTINGS
+        self.block = None
+        self.is_live = False
+        self.last = 0.0
+        self.off_until = 0.0
+
+    def hear(self, data, now):
+        """Returns the answers to a frame with the ID for requests."""
+        if now < self.off_until:
+            return []
+
+        if self.block is not None and now - self.last > UNFINISHED:
+            self.say("  a write was not finished, so nothing is stored")
+            self.block = None
+
+        self.last = now
+
+        if self.block is not None:
+            return self.take_block(data)
+
+        if self.is_live:
+            self.is_live = False
+            return self.live(data)
+
+        if data[1:4] != MARK:
+            self.say(f"  unknown: {data.hex()}")
+        elif data[0] == 0x0A:
+            self.say("read settings")
+            crc = crc16(self.shown).to_bytes(2, "little")
+            head = bytes.fromhex("0755aaaa00000000375a0000")
+            return frames_of(head + self.shown + crc + bytes(3))
+        elif data[0] == 0x09:
+            if data[5] != 0xAA:
+                self.say(f"!!! REMOTE CONTROL: {data.hex()}")
+            self.is_live = True
+        elif data[0] == 0x07:
+            self.block = b""
+        elif data[0] == 0x02:
+            self.say("restart")
+            self.shown = self.stored
+            self.off_until = now + RESTARTING
+            return [bytes.fromhex("0255333200000900")]
+        else:
+            self.say(f"!!! DANGEROUS on a real controller: {data.hex()}")
+
+        return []
+
+    def live(self, data):
+        if data[2] == 0x55:
+            self.say(f"!!! STORES THE CALIBRATION: {data.hex()}")
+
+        voltage = int.from_bytes(data[3:5], "big")
+        current = int.from_bytes(data[5:7], "big")
+        self.say(f"live values, kind {data[0]:02x}, calibration {voltage} {current}")
+        right = int.from_bytes(self.shown[114:116], "little")
+        # The real one also measures with the calibration in the request.
+        measured = round(757 * voltage / right)
+
+        return frames_of(
+            bytes.fromhex("0955aaaa000000")
+            + measured.to_bytes(2, "big")
+            + bytes.fromhex("000000000000000000333200000900")
+        )
+
+    def take_block(self, data):
+        if not self.block and data[:2] != b"\x37\x5a":
+            self.block = None
+            self.say("  refused: the settings don't begin right")
+            return [b"\xaa" + bytes(7)]
+
+        self.block += data
+
+        if len(self.block) < 128:
+            return []
+
+        block, self.block = self.block, None
+        settings = block[4:123]
+
+        if crc16(settings) != int.from_bytes(block[123:125], "little"):
+            self.say("  refused: wrong checksum")
+            return [b"\xaa" + bytes(7)]
+
+        self.shown = settings
+        old = self.stored
+        self.stored = bytes(
+            old[i] if i in IGNORED else value for i, value in enumerate(settings)
+        )
+        changes = [
+            f"byte {i} from {old[i]:02x} to {value:02x}"
+            for i, value in enumerate(self.stored)
+            if value != old[i]
+        ]
+        self.say("WRITE: " + (", ".join(changes) or "the same settings"))
+
+        return [bytes.fromhex("5500333200000900")]
+
+
+class Canable:
+    def __init__(self, port):
+        # Nothing here may wait forever, because the adapter sometimes hangs.
+        self.file = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        termios.tcflush(self.file, termios.TCIOFLUSH)
+        tty.setraw(self.file, termios.TCSANOW)
+        self.text = b""
+
+    def write(self, text):
+        data = text.encode()
+
+        while data:
+            if not select.select([], [self.file], [], 1)[1]:
+                raise TimeoutError
+
+            data = data[os.write(self.file, data) :]
+
+    def open(self):
+        # The first line ends whatever another program left there. What comes before the
+        # version is from before, too.
+        self.write("?" * 160 + "\rC\rV\r")
+        text = b""
+
+        while not re.search(rb"[0-9a-f]{7}[^\r]*\r", text):
+            if not select.select([self.file], [], [], 1)[0]:
+                raise TimeoutError
+
+            text += os.read(self.file, 4096)
+
+        self.write("S5\rA1\rO\r")
+
+    def close(self):
+        self.write("C\r")
+
+    def send(self, frame_id, data):
+        self.write(f"t{frame_id:03x}{len(data)}{data.hex()}\r")
+
+    def read(self, seconds):
+        """Returns the frames, as ID and data. 29-bit IDs are None."""
+        if not select.select([self.file], [], [], seconds)[0]:
+            return []
+
+        *lines, self.text = (self.text + os.read(self.file, 4096)).split(b"\r")
+
+        return [parse(line) for line in lines if line[:1] in b"tTrR" and line]
+
+
+def parse(line):
+    if line[:1] != b"t":
+        return None, b""
+
+    size = int(line[4:5], 16)
+
+    return int(line[1:4], 16), bytes.fromhex(line[5 : 5 + 2 * size].decode())
+
+
+def find_port():
+    ports = [
+        *glob.glob("/dev/serial/by-id/*CANable*"),
+        *glob.glob("/dev/tty.usbmodem*"),
+    ]
+
+    if len(ports) != 1:
+        sys.exit(f"Found {len(ports)} possible adapters. Name one with --port.")
+
+    return ports[0]
+
+
+def play(canable, controller):
+    listen_until = time.monotonic() + 2
+
+    while time.monotonic() < listen_until:
+        heard = canable.read(0.1)
+
+        if heard:
+            sys.exit(
+                f"Something is on this bus already: {heard[0]}. This is only for a desk with "
+                "nothing else on it, so it stops here."
+            )
+
+    print("Nothing else is here. Playing a controller. End with Ctrl+C.")
+    asked_at = None
+    next_at = 0.0
+    alone = 0
+
+    while True:
+        for frame_id, data in canable.read(0.01):
+            now = time.monotonic()
+
+            if frame_id != REQUEST or len(data) != 8:
+                print(f"!!! NOT FOR A CONTROLLER: {frame_id} {data.hex()}")
+                continue
+
+            asked_at = now
+            alone = 0
+
+            for answer in controller.hear(data, now):
+                canable.send(ANSWER, answer)
+
+        now = time.monotonic()
+        is_asked = asked_at is not None and now - asked_at < 10
+
+        # While the adapter only listens, nobody confirms frames. Then the first one is
+        # repeated all the time, and more would only wait.
+        if now >= next_at and now >= controller.off_until and (is_asked or alone < 20):
+            alone += 0 if is_asked else 1
+            next_at = now + (0.05 if is_asked else 2)
+            canable.send(0x100, bytes(8))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Plays a Votol controller on a desk")
+    parser.add_argument("--port")
+    canable = Canable(parser.parse_args().port or find_port())
+
+    try:
+        canable.open()
+        play(canable, Controller(lambda text: print(text, flush=True)))
+    except KeyboardInterrupt:
+        pass
+    except TimeoutError:
+        sys.exit("The CANable hangs. Unplug it from the computer, and plug it in again.")
+    finally:
+        with contextlib.suppress(TimeoutError):
+            canable.close()
+
+
+if __name__ == "__main__":
+    main()

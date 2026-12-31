@@ -10,11 +10,11 @@
 #include "bitrate.h"
 #include "bitrate_detector.h"
 #include "can_frame.h"
+#include "controller_talk.h"
 #include "frame_ring.h"
 #include "id_filter.h"
 #include "rate_proof.h"
 #include "status.h"
-#include "transmit_gate.h"
 
 struct CanStats {
     BusState state = BusState::Closed;
@@ -29,6 +29,8 @@ struct CanStats {
     uint16_t busOffCount = 0;
     uint32_t received = 0;
     uint32_t sent = 0;
+    // Of the sent ones, those that write settings or restart the controller
+    uint32_t sentChanges = 0;
     uint32_t busErrors = 0;
     uint32_t lost = 0;
     // Received, but the ID filter didn't want them
@@ -75,25 +77,28 @@ public:
     // now. Changing the bit rate also ends this.
     void allowSendingUntil(uint64_t timeUs);
 
-    // The only way to send. Refuses everything that the gate doesn't permit.
-    // Nothing calls this in version 1.
-    bool send(const CanFrame &frame, const TransmitGate &gate);
+    // The only way to send. The caller checks whether the client may do this. Frames
+    // are only made in ControllerTalk, and always have its ID. Returns false when
+    // another request isn't finished. Otherwise there is always an answer later.
+    bool ask(const ControllerRequest &request);
+    bool takeAnswer(ControllerAnswer &answer);
 
     // What the task does again and again. Public for the tests.
     void step();
 
 private:
     struct Request {
-        enum class Kind : uint8_t { SetBitrate, Detect, Send } kind;
+        enum class Kind : uint8_t { SetBitrate, Detect } kind;
         uint16_t bitrateKbit;
-        CanFrame frame;
     };
 
     static void run(void *self);
     bool requestRate(const Request &request);
     bool mayBeNormal(uint64_t nowUs);
     bool handleRequests(uint64_t nowUs);
-    void transmit(const CanFrame &frame);
+    void talk(uint64_t nowUs);
+    void transmit(const uint8_t (&data)[8]);
+    void checkSent();
     void receive();
     void checkDriver(uint64_t nowUs);
     void countProblems(const twai_status_info_t &info);
@@ -110,9 +115,17 @@ private:
     CanStats stats_;
     uint64_t sendingUntilUs_ = 0;
     IdFilter filter_;
+    // Set until the task takes it
+    bool hasRequest_ = false;
+    ControllerRequest request_;
+    // From ask() until takeAnswer()
+    bool asked_ = false;
+    bool hasAnswer_ = false;
+    ControllerAnswer answer_;
 
     // Only used by the task
     BitrateDetector detector_;
+    ControllerTalk talk_;
     RateProof proof_;
     uint16_t bitrateKbit_ = kDefaultBitrateKbit;
     bool open_ = false;

@@ -1,0 +1,91 @@
+import re
+import unittest
+from pathlib import Path
+
+import pretend_controller as pretend
+
+RECORDED = (Path(__file__).resolve().parent.parent / "test/recorded.h").read_text()
+
+
+def recorded(name):
+    text = re.search(rf"{name}\S* =\s*\{{(.*?)\}};", RECORDED, re.S)[1]
+    data = bytes(int(x, 16) for x in re.findall(r"0x(\w\w)", text))
+
+    return pretend.frames_of(data)
+
+
+class ControllerTest(unittest.TestCase):
+    def setUp(self):
+        self.said = []
+        self.controller = pretend.Controller(self.said.append)
+        self.now = 100.0
+
+    def send(self, frames):
+        answers = []
+
+        for frame in frames:
+            self.now += 0.001
+            answers.extend(self.controller.hear(frame, self.now))
+
+        return answers
+
+    def read(self):
+        return self.send([bytes.fromhex("0a55aaaa00000000")])
+
+    def written(self):
+        frames = recorded("kRecordedRead")
+        settings = bytearray(b"".join(frames)[12:131])
+        settings[30] = 9
+        crc = pretend.crc16(settings).to_bytes(2, "little")
+        head = bytes.fromhex("0755aaaa00aa0000375a0000")
+
+        return pretend.frames_of(head + settings + crc + bytes(3))
+
+    def test_reads_like_the_real_one(self):
+        # The last byte of the first frame is left over from something else.
+        self.assertEqual(self.read()[1:], recorded("kRecordedRead")[1:])
+
+    def test_live_values(self):
+        answer = self.send(recorded("kRecordedLiveRequest"))
+        self.assertEqual(b"".join(answer)[:4], bytes.fromhex("0955aaaa"))
+        self.assertEqual(b"".join(answer)[7:9], bytes.fromhex("02f5"))
+        self.assertEqual(len(b"".join(answer)), 24)
+
+    def test_live_values_use_the_calibration_in_the_request(self):
+        first, second = recorded("kRecordedLiveRequest")
+        answer = self.send([first, second[:3] + bytes(5)])
+        self.assertEqual(b"".join(answer)[7:9], bytes(2))
+
+    def test_write(self):
+        answer = self.send(self.written())
+        self.assertEqual(answer, recorded("kRecordedWriteAnswer"))
+        self.assertEqual(self.said, ["WRITE: byte 30 from 08 to 09"])
+        self.assertEqual(b"".join(self.read())[42], 9)
+        self.send([bytes.fromhex("0255aaaa00aa0000")])
+        self.assertEqual(self.read(), [])
+        self.now += 2
+        self.assertEqual(b"".join(self.read())[42], 9)
+
+    def test_wrong_checksum_is_refused(self):
+        frames = self.written()
+        frames[5] = bytes(8)
+        self.assertEqual(self.send(frames)[0][0], 0xAA)
+        self.assertEqual(self.read()[1:], recorded("kRecordedRead")[1:])
+
+    def test_missing_frame_is_not_answered(self):
+        self.assertEqual(self.send(self.written()[:-1]), [])
+        self.now += 0.6
+        self.assertEqual(len(self.read()), 17)
+
+    def test_dangerous_requests_are_shown(self):
+        self.send([bytes.fromhex("0655aaaa00000000")])
+        self.send([bytes.fromhex("0955aaaa00550000"), bytes.fromhex("000a550000000000")])
+        self.assertEqual(sum(x.startswith("!!!") for x in self.said), 3)
+
+    def test_parse(self):
+        self.assertEqual(pretend.parse(b"t3ff20102"), (0x3FF, b"\x01\x02"))
+        self.assertEqual(pretend.parse(b"T1026102220102"), (None, b""))
+
+
+if __name__ == "__main__":
+    unittest.main()

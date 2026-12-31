@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include <esp_timer.h>
 
-#include <array>
+#include <cstring>
 #include <mutex>
 
 #include "ble_link.h"
@@ -11,6 +11,7 @@
 #include "can_bus.h"
 #include "candump.h"
 #include "command.h"
+#include "controller_talk.h"
 #include "frame_ring.h"
 #include "frame_stream.h"
 #include "id_filter.h"
@@ -29,25 +30,14 @@ constexpr int kPacketsPerLoop = 3;
 
 using Press = Button::Press;
 
-// The frames that may be sent. It must stay empty until it was measured which
-// frames only read from the controller. The check below makes sure that this isn't
-// changed by accident.
-constexpr std::array<AllowedFrame, 0> kAllowedFrames = {};
-static_assert(kAllowedFrames.empty(), "Version 1 must not send anything");
-
-constexpr Version kVersion = {
-    {1, 0, 0},
-    kRingCapacity,
-    featuresOf(!kAllowedFrames.empty()),
-};
-static_assert(!(kVersion.features & kCanSend), "Version 1 can't send");
+constexpr Version kVersion = {{2, 0, 0}, kRingCapacity, kFeatures};
 
 CanFrame storage[kRingCapacity];
 FrameRing ring(storage, kRingCapacity);
 CanBus can(ring);
 FrameStream stream(ring);
 FrameCursor usbCursor(ring);
-TransmitGate gate(kAllowedFrames.data(), kAllowedFrames.size());
+TransmitGate gate;
 BleLink ble;
 Button button;
 LedPatterns led;
@@ -57,8 +47,56 @@ FilterDraft filterDraft;
 uint64_t now() { return static_cast<uint64_t>(esp_timer_get_time()); }
 
 void closeGate() {
-    gate.disarm();
+    gate.close();
     can.allowSendingUntil(0);
+}
+
+CommandResult setPermission(const Command &command, uint32_t client) {
+    if (command.permission == Permission::None) {
+        closeGate();
+
+        return CommandResult::Ok;
+    }
+
+    // The controller only knows one bit rate. Once the bus is open for sending, its rate
+    // is right. CanBus checks it again by itself.
+    const CanStats stats = can.stats();
+    const bool rateProven = stats.bitrateKbit == ControllerTalk::kBitrateKbit &&
+                            (stats.rateProven || stats.normalMode);
+    const CommandResult result =
+        command.permission == Permission::Read
+            ? gate.allowReading(client, rateProven, now())
+            : gate.allowWriting(client, command.seconds, rateProven, now());
+
+    if (result == CommandResult::Ok) {
+        can.allowSendingUntil(gate.openUntilUs());
+    }
+
+    return result;
+}
+
+// Ok means that the answer comes later, from sendControllerAnswer().
+CommandResult askController(ControllerRequest::Kind kind, const Command &command,
+                            uint32_t client) {
+    const bool changes = kind == ControllerRequest::Kind::Write ||
+                         kind == ControllerRequest::Kind::Restart;
+
+    if (!(changes ? gate.mayWrite(now()) : gate.mayRead(now()))) {
+        return CommandResult::NeedsButton;
+    }
+
+    if (kind == ControllerRequest::Kind::Read &&
+        ble.packetSize() < kAnswerStart + kSettingsSize) {
+        return CommandResult::MtuTooSmall;
+    }
+
+    ControllerRequest request;
+    request.kind = kind;
+    request.client = client;
+    request.liveKind = command.liveKind;
+    memcpy(request.settings, command.settings, kSettingsSize);
+
+    return can.ask(request) ? CommandResult::Ok : CommandResult::Busy;
 }
 
 CommandResult execute(const Command &command, uint32_t client) {
@@ -66,7 +104,7 @@ CommandResult execute(const Command &command, uint32_t client) {
         case CommandKind::Version:
             return CommandResult::Ok;
         case CommandKind::SetBitrate: {
-            if (gate.armed(now())) {
+            if (gate.mayRead(now())) {
                 return CommandResult::Busy;
             }
 
@@ -98,23 +136,8 @@ CommandResult execute(const Command &command, uint32_t client) {
 
             return CommandResult::Ok;
         }
-        case CommandKind::SetMode: {
-            if (!command.transmit) {
-                closeGate();
-
-                return CommandResult::Ok;
-            }
-
-            // CanBus checks the bit rate again by itself.
-            const CommandResult result = gate.arm(
-                client, command.seconds, can.stats().rateProven, now());
-
-            if (result == CommandResult::Ok) {
-                can.allowSendingUntil(gate.openUntilUs());
-            }
-
-            return result;
-        }
+        case CommandKind::SetMode:
+            return setPermission(command, client);
         case CommandKind::RecordAll:
             filterDraft.cancel();
             can.setFilter(IdFilter());
@@ -138,9 +161,53 @@ CommandResult execute(const Command &command, uint32_t client) {
 
             return CommandResult::Ok;
         }
+        case CommandKind::ReadSettings:
+            return askController(ControllerRequest::Kind::Read, command, client);
+        case CommandKind::ReadLive:
+            return askController(ControllerRequest::Kind::Live, command, client);
+        case CommandKind::WriteSettings:
+            return askController(ControllerRequest::Kind::Write, command, client);
+        case CommandKind::Restart:
+            return askController(ControllerRequest::Kind::Restart, command, client);
     }
 
     return CommandResult::UnknownCommand;
+}
+
+bool isForController(CommandKind kind) {
+    return kind == CommandKind::ReadSettings || kind == CommandKind::ReadLive ||
+           kind == CommandKind::WriteSettings || kind == CommandKind::Restart;
+}
+
+CommandKind commandOf(ControllerRequest::Kind kind) {
+    switch (kind) {
+        case ControllerRequest::Kind::Read:
+            return CommandKind::ReadSettings;
+        case ControllerRequest::Kind::Live:
+            return CommandKind::ReadLive;
+        case ControllerRequest::Kind::Write:
+            return CommandKind::WriteSettings;
+        case ControllerRequest::Kind::Restart:
+            break;
+    }
+
+    return CommandKind::Restart;
+}
+
+void sendControllerAnswer() {
+    ControllerAnswer answer;
+
+    // Not for a client that didn't ask
+    if (!can.takeAnswer(answer) || answer.client != ble.client()) {
+        return;
+    }
+
+    uint8_t out[kAnswerStart + sizeof(answer.data)];
+    ByteWriter writer(out);
+    encodeAnswer(static_cast<uint8_t>(commandOf(answer.kind)), answer.result,
+                 kVersion, writer);
+    memcpy(out + kAnswerStart, answer.data, answer.size);
+    ble.answer(out, kAnswerStart + answer.size);
 }
 
 // Returns true when there was a command.
@@ -161,6 +228,10 @@ bool handleCommand() {
 
     if (result == CommandResult::Ok) {
         result = execute(command, raw.client);
+
+        if (result == CommandResult::Ok && isForController(command.kind)) {
+            return true;
+        }
     }
 
     uint8_t answer[kMaxAnswerSize];
@@ -285,7 +356,7 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
 
     BusCounts counts;
     counts.received = stats.received;
-    counts.sent = stats.sent;
+    counts.sent = stats.sentChanges;
     counts.problems = stats.busErrors + stats.busOffCount;
     counts.detecting = stats.detecting;
     ledEvents.update(counts, led, nowUs);
@@ -297,7 +368,7 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
     led.setConnected(ble.client() != 0);
     // Already while the button is held, to show that it was long enough
     led.setPairing(button.heldLong() || ble.pairingOpen());
-    led.setArmed(gate.armed(nowUs));
+    led.setArmed(gate.mayWrite(nowUs));
     // It is closed for a moment when the bit rate changes.
     static uint64_t runningUs = 0;
     runningUs = stats.state == BusState::Running ? nowUs : runningUs;
@@ -313,7 +384,8 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
 void publishStatus(const CanStats &stats, uint64_t nowUs) {
     Status status;
     status.streaming = stream.active();
-    status.armed = gate.armed(nowUs);
+    status.maySend = gate.mayRead(nowUs);
+    status.secondsToWrite = gate.secondsToWrite(nowUs);
     status.mtuTooSmall =
         ble.client() != 0 && ble.packetSize() < FrameStream::kMinPacketSize;
     status.detecting = stats.detecting;
@@ -346,7 +418,7 @@ void handleButton(uint64_t nowUs) {
             gate.buttonPressed(nowUs);
 
             // A press opens nothing. It only allows the command that does.
-            if (!gate.armed(nowUs)) {
+            if (!gate.mayRead(nowUs)) {
                 can.allowSendingUntil(0);
             }
 
@@ -408,6 +480,7 @@ void loop() {
         statusAtUs = nowUs;
     }
 
+    sendControllerAnswer();
     const CanStats stats = can.stats();
 
     if (stats.busOffCount != busOffCount) {

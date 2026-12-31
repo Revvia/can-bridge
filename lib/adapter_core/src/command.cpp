@@ -1,5 +1,7 @@
 #include "command.h"
 
+#include <cstring>
+
 #include "bitrate.h"
 #include "transmit_gate.h"
 
@@ -27,11 +29,14 @@ CommandResult parseCommand(const uint8_t *data, size_t length,
         case CommandKind::Stop:
         case CommandKind::Clear:
         case CommandKind::RecordAll:
+        case CommandKind::ReadSettings:
+        case CommandKind::Restart:
             expected = 1;
             break;
         case CommandKind::Start:
         case CommandKind::FilterBegin:
         case CommandKind::FilterUse:
+        case CommandKind::ReadLive:
             expected = 2;
             break;
         case CommandKind::SetBitrate:
@@ -40,6 +45,9 @@ CommandResult parseCommand(const uint8_t *data, size_t length,
             break;
         case CommandKind::FilterAdd:
             expected = 10;
+            break;
+        case CommandKind::WriteSettings:
+            expected = kMaxCommandSize;
             break;
         default:
             return CommandResult::UnknownCommand;
@@ -62,14 +70,15 @@ CommandResult parseCommand(const uint8_t *data, size_t length,
 
         parsed.history = data[1] == 1;
     } else if (parsed.kind == CommandKind::SetMode) {
-        const uint8_t longest = data[1] == 1 ? TransmitGate::kMaxSeconds : 0;
-        const uint8_t shortest = data[1] == 1 ? 1 : 0;
+        const bool write = data[1] == static_cast<uint8_t>(Permission::Write);
+        const uint8_t longest = write ? TransmitGate::kMaxSeconds : 0;
+        const uint8_t shortest = write ? 1 : 0;
 
-        if (data[1] > 1 || data[2] < shortest || data[2] > longest) {
+        if (data[1] > 2 || data[2] < shortest || data[2] > longest) {
             return CommandResult::BadValue;
         }
 
-        parsed.transmit = data[1] == 1;
+        parsed.permission = static_cast<Permission>(data[1]);
         parsed.seconds = data[2];
     } else if (parsed.kind == CommandKind::FilterBegin) {
         if (data[1] > 1) {
@@ -87,6 +96,23 @@ CommandResult parseCommand(const uint8_t *data, size_t length,
         }
     } else if (parsed.kind == CommandKind::FilterUse) {
         parsed.count = data[1];
+    } else if (parsed.kind == CommandKind::ReadLive) {
+        // The battery, or the current or the voltage of the motor's axes. Other bits
+        // would be for remote control.
+        if (data[1] != 0x00 && data[1] != 0x08 && data[1] != 0x10) {
+            return CommandResult::BadValue;
+        }
+
+        parsed.liveKind = data[1];
+    } else if (parsed.kind == CommandKind::WriteSettings) {
+        const uint8_t *settings = data + 1;
+        const uint8_t *crc = settings + kSettingsSize;
+
+        if (crc16(settings, kSettingsSize) != (crc[0] | (crc[1] << 8))) {
+            return CommandResult::BadValue;
+        }
+
+        memcpy(parsed.settings, settings, kSettingsSize);
     }
 
     command = parsed;

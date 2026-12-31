@@ -87,11 +87,11 @@ CanStats CanBus::stats() {
 }
 
 bool CanBus::setBitrate(uint16_t kbit) {
-    return requestRate({Request::Kind::SetBitrate, kbit, {}});
+    return requestRate({Request::Kind::SetBitrate, kbit});
 }
 
 bool CanBus::detectBitrate() {
-    return requestRate({Request::Kind::Detect, 0, {}});
+    return requestRate({Request::Kind::Detect, 0});
 }
 
 // With the lock held, so that the task can't be done with it before this says that
@@ -108,14 +108,32 @@ bool CanBus::requestRate(const Request &request) {
     return true;
 }
 
-bool CanBus::send(const CanFrame &frame, const TransmitGate &gate) {
-    if (!gate.permits(frame, now())) {
+bool CanBus::ask(const ControllerRequest &request) {
+    std::lock_guard<std::mutex> guard(mutex_);
+
+    if (asked_) {
         return false;
     }
 
-    const Request request = {Request::Kind::Send, 0, frame};
+    asked_ = true;
+    hasRequest_ = true;
+    request_ = request;
 
-    return xQueueSend(requests_, &request, 0) == pdTRUE;
+    return true;
+}
+
+bool CanBus::takeAnswer(ControllerAnswer &answer) {
+    std::lock_guard<std::mutex> guard(mutex_);
+
+    if (!hasAnswer_) {
+        return false;
+    }
+
+    answer = answer_;
+    hasAnswer_ = false;
+    asked_ = false;
+
+    return true;
 }
 
 void CanBus::clear() {
@@ -124,6 +142,7 @@ void CanBus::clear() {
     stats_.busOffCount = 0;
     stats_.received = 0;
     stats_.sent = 0;
+    stats_.sentChanges = 0;
     stats_.busErrors = 0;
     stats_.lost = 0;
     stats_.leftOut = 0;
@@ -187,6 +206,8 @@ void CanBus::step() {
         stats_.changing = false;
     }
 
+    talk(nowUs);
+
     if (!open_) {
         vTaskDelay(pdMS_TO_TICKS(10));
         return;
@@ -203,11 +224,6 @@ bool CanBus::handleRequests(uint64_t nowUs) {
     bool changed = false;
 
     while (xQueueReceive(requests_, &request, 0) == pdTRUE) {
-        if (request.kind == Request::Kind::Send) {
-            transmit(request.frame);
-            continue;
-        }
-
         changed = true;
         close(BusState::Closed);
         retryAtUs_ = 0;
@@ -230,18 +246,51 @@ bool CanBus::handleRequests(uint64_t nowUs) {
     return changed;
 }
 
-// One at a time, and without repeating it when it fails.
-void CanBus::transmit(const CanFrame &frame) {
-    if (!open_ || !normal_ || sending_ || frame.dlc > 8) {
-        return;
+// Goes on with the conversation with the controller. It ends in time, whatever the
+// bus does.
+void CanBus::talk(uint64_t nowUs) {
+    {
+        std::lock_guard<std::mutex> guard(mutex_);
+
+        if (hasRequest_) {
+            hasRequest_ = false;
+            talk_.begin(request_, nowUs);
+        }
     }
+
+    talk_.update(nowUs);
+
+    // It gave up while a frame still tries to get onto the bus. Only closing ends that.
+    if (sending_ && !talk_.busy()) {
+        close(BusState::Closed);
+    }
+
+    uint8_t data[8];
+
+    if (open_ && normal_ && !sending_ && talk_.next(data, nowUs)) {
+        transmit(data);
+    }
+
+    ControllerAnswer answer;
+
+    if (talk_.takeAnswer(answer)) {
+        std::lock_guard<std::mutex> guard(mutex_);
+        answer_ = answer;
+        hasAnswer_ = true;
+    }
+}
+
+// The hardware repeats it after a collision, until talk() closes the bus.
+void CanBus::transmit(const uint8_t (&data)[8]) {
+    CanFrame frame;
+    frame.id = ControllerTalk::kRequestId;
+    frame.dlc = sizeof(data);
+    memcpy(frame.data, data, sizeof(data));
 
     twai_message_t message = {};
     message.identifier = frame.id;
-    message.extd = frame.extended;
-    message.ss = 1;
     message.data_length_code = frame.dlc;
-    memcpy(message.data, frame.data, sizeof(message.data));
+    memcpy(message.data, data, sizeof(data));
 
     if (twai_transmit(&message, 0) == ESP_OK) {
         sending_ = true;
@@ -249,9 +298,28 @@ void CanBus::transmit(const CanFrame &frame) {
     }
 }
 
+void CanBus::checkSent() {
+    uint32_t alerts = 0;
+
+    if (!sending_ || twai_read_alerts(&alerts, 0) != ESP_OK ||
+        !(alerts & TWAI_ALERT_TX_SUCCESS)) {
+        return;
+    }
+
+    sending_ = false;
+    record(sendingFrame_, true);
+
+    if (talk_.changesController()) {
+        std::lock_guard<std::mutex> guard(mutex_);
+        stats_.sentChanges += 1;
+    }
+
+    talk_.sent(now());
+}
+
 void CanBus::receive() {
     twai_message_t message;
-    TickType_t wait = pdMS_TO_TICKS(10);
+    TickType_t wait = pdMS_TO_TICKS(talk_.busy() ? 1 : 10);
 
     // The limit lets other things happen on a bus that is never quiet.
     for (uint32_t i = 0; i < kReceiveQueue; i++) {
@@ -260,7 +328,11 @@ void CanBus::receive() {
         }
 
         wait = 0;
-        record(toFrame(message), false);
+        // An answer comes after the frame that it answers.
+        checkSent();
+        const CanFrame frame = toFrame(message);
+        record(frame, false);
+        talk_.received(frame, now());
         receivedHere_ += 1;
     }
 }
@@ -283,21 +355,12 @@ void CanBus::record(CanFrame frame, bool sent) {
 }
 
 void CanBus::checkDriver(uint64_t nowUs) {
-    uint32_t alerts = 0;
+    checkSent();
     twai_status_info_t info = {};
-    twai_read_alerts(&alerts, 0);
 
     if (twai_get_status_info(&info) != ESP_OK) {
         close(BusState::Closed);
         return;
-    }
-
-    if (sending_ && (alerts & TWAI_ALERT_TX_SUCCESS)) {
-        record(sendingFrame_, true);
-    }
-
-    if (alerts & (TWAI_ALERT_TX_SUCCESS | TWAI_ALERT_TX_FAILED)) {
-        sending_ = false;
     }
 
     countProblems(info);
@@ -366,7 +429,7 @@ bool CanBus::open(bool normal) {
         normal ? TWAI_MODE_NORMAL : TWAI_MODE_LISTEN_ONLY);
     general.rx_queue_len = kReceiveQueue;
     general.tx_queue_len = normal ? 1 : 0;
-    general.alerts_enabled = TWAI_ALERT_TX_SUCCESS | TWAI_ALERT_TX_FAILED;
+    general.alerts_enabled = TWAI_ALERT_TX_SUCCESS;
     const twai_timing_config_t timing = timingFor(bitrateKbit_);
     const twai_filter_config_t filter = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
@@ -410,6 +473,7 @@ void CanBus::close(BusState reason) {
     if (open_) {
         parkTransmitPin();
         twai_stop();  // Fails after a bus-off, when it is stopped already.
+        checkSent();
 
         // Keep what was received until now.
         twai_message_t message;
@@ -428,6 +492,7 @@ void CanBus::close(BusState reason) {
         open_ = false;
         normal_ = false;
         sending_ = false;
+        talk_.busClosed(now());
     }
 
     std::lock_guard<std::mutex> guard(mutex_);

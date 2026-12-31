@@ -63,6 +63,10 @@ struct FakeHardware {
     std::deque<twai_message_t> waiting;
     std::vector<twai_message_t> sent;
     uint32_t alerts = 0;
+    // Whether another device confirms what this one sends
+    bool confirms = true;
+    // What the controller on the bus does with a frame that was sent
+    void (*onSent)(const twai_message_t &) = nullptr;
 };
 
 inline FakeHardware hardware;
@@ -210,7 +214,6 @@ struct twai_general_config_t {
 };
 #define TWAI_GENERAL_CONFIG_DEFAULT(tx, rx, mode) {tx, rx, mode, 0, 0, 0}
 constexpr uint32_t TWAI_ALERT_TX_SUCCESS = 2;
-constexpr uint32_t TWAI_ALERT_TX_FAILED = 0x400;
 enum { TWAI_STATE_STOPPED, TWAI_STATE_RUNNING, TWAI_STATE_BUS_OFF };
 struct twai_status_info_t {
     int state;
@@ -290,8 +293,19 @@ inline esp_err_t twai_receive(twai_message_t *message, TickType_t wait) {
     return ESP_OK;
 }
 inline esp_err_t twai_transmit(const twai_message_t *message, TickType_t) {
+    if (!hardware.controllerDrivesBus || hardware.mode != TWAI_MODE_NORMAL) {
+        return ESP_FAIL;
+    }
+
     hardware.sent.push_back(*message);
-    hardware.alerts |= TWAI_ALERT_TX_SUCCESS;
+
+    if (hardware.confirms) {
+        hardware.alerts |= TWAI_ALERT_TX_SUCCESS;
+
+        if (hardware.onSent != nullptr) {
+            hardware.onSent(*message);
+        }
+    }
 
     return ESP_OK;
 }

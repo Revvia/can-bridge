@@ -27,14 +27,23 @@ void expectCommand(CommandResult expected, std::vector<uint8_t> bytes) {
                           parseCommand(bytes.data(), bytes.size(), command)));
 }
 
+std::vector<uint8_t> writeCommand() {
+    std::vector<uint8_t> bytes = {0x12};
+
+    for (size_t i = 0; i < kSettingsSize; i++) {
+        bytes.push_back(static_cast<uint8_t>(i * 3 + 1));
+    }
+
+    const uint16_t crc = crc16(bytes.data() + 1, kSettingsSize);
+    bytes.push_back(static_cast<uint8_t>(crc));
+    bytes.push_back(static_cast<uint8_t>(crc >> 8));
+
+    return bytes;
+}
+
 void expectArm(CommandResult expected, CommandResult actual) {
     TEST_ASSERT_EQUAL(static_cast<int>(expected), static_cast<int>(actual));
 }
-
-// Only for these tests. The firmware's list is empty.
-constexpr AllowedFrame kAllowed[] = {
-    {0x123, false, 2, {0x10, 0x05}, {0x00, 0xf0}},
-};
 
 constexpr uint32_t kClient = 7;
 
@@ -63,22 +72,11 @@ CanFrame frameWithId(uint32_t id, bool extended) {
     return frame;
 }
 
-TransmitGate gateWithClient(const AllowedFrame *allowed = kAllowed,
-                            size_t count = 1) {
-    TransmitGate gate(allowed, count);
+TransmitGate gateWithClient() {
+    TransmitGate gate;
     gate.setClient(kClient);
 
     return gate;
-}
-
-CanFrame allowedFrame() {
-    CanFrame frame;
-    frame.id = 0x123;
-    frame.dlc = 2;
-    frame.data[0] = 0x10;
-    frame.data[1] = 0xa5;
-
-    return frame;
 }
 
 }  // namespace
@@ -106,10 +104,12 @@ void valid_commands() {
     expectCommand(CommandResult::Ok, {5});
     TEST_ASSERT_TRUE(command.kind == CommandKind::Clear);
     expectCommand(CommandResult::Ok, {6, 1, 60});
-    TEST_ASSERT_TRUE(command.transmit);
+    TEST_ASSERT_TRUE(command.permission == Permission::Write);
     TEST_ASSERT_EQUAL_UINT8(60, command.seconds);
     expectCommand(CommandResult::Ok, {6, 0, 0});
-    TEST_ASSERT_FALSE(command.transmit);
+    TEST_ASSERT_TRUE(command.permission == Permission::None);
+    expectCommand(CommandResult::Ok, {6, 2, 0});
+    TEST_ASSERT_TRUE(command.permission == Permission::Read);
     expectCommand(CommandResult::Ok, {7});
     TEST_ASSERT_TRUE(command.kind == CommandKind::RecordAll);
     expectCommand(CommandResult::Ok, {8, 1});
@@ -127,6 +127,30 @@ void valid_commands() {
     TEST_ASSERT_EQUAL_HEX32(0x7ff, command.range.last);
     expectCommand(CommandResult::Ok, {10, 16});
     TEST_ASSERT_EQUAL_UINT8(16, command.count);
+    expectCommand(CommandResult::Ok, {0x10});
+    TEST_ASSERT_TRUE(command.kind == CommandKind::ReadSettings);
+
+    for (const uint8_t kind : {0x00, 0x08, 0x10}) {
+        expectCommand(CommandResult::Ok, {0x11, kind});
+        TEST_ASSERT_TRUE(command.kind == CommandKind::ReadLive);
+        TEST_ASSERT_EQUAL_HEX8(kind, command.liveKind);
+    }
+
+    expectCommand(CommandResult::Ok, {0x13});
+    TEST_ASSERT_TRUE(command.kind == CommandKind::Restart);
+    const std::vector<uint8_t> write = writeCommand();
+    expectCommand(CommandResult::Ok, write);
+    TEST_ASSERT_TRUE(command.kind == CommandKind::WriteSettings);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(write.data() + 1, command.settings,
+                                 kSettingsSize);
+}
+
+void a_changed_bit_in_the_settings_is_found() {
+    for (size_t i = 1; i < kMaxCommandSize; i++) {
+        std::vector<uint8_t> wrong = writeCommand();
+        wrong[i] ^= 0x10;
+        expectCommand(CommandResult::BadValue, wrong);
+    }
 }
 
 void commands_need_their_exact_length() {
@@ -134,7 +158,8 @@ void commands_need_their_exact_length() {
 
     const std::vector<std::vector<uint8_t>> valid = {
         {1}, {2, 250, 0}, {3, 0}, {4}, {5}, {6, 0, 0}, {7}, {8, 0},
-        {9, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {10, 1}};
+        {9, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {10, 1}, {0x10}, {0x11, 0},
+        writeCommand(), {0x13}};
 
     for (const auto &bytes : valid) {
         expectCommand(CommandResult::Ok, bytes);
@@ -162,6 +187,11 @@ void bad_commands_change_nothing() {
     expectCommand(CommandResult::BadValue, {6, 1, 61});
     expectCommand(CommandResult::BadValue, {6, 0, 1});
     expectCommand(CommandResult::BadValue, {6, 2, 1});
+    expectCommand(CommandResult::BadValue, {6, 3, 0});
+    // Bits for remote control
+    expectCommand(CommandResult::BadValue, {0x11, 0x01});
+    expectCommand(CommandResult::BadValue, {0x11, 0x18});
+    expectCommand(CommandResult::UnknownCommand, {0x14});
     expectCommand(CommandResult::BadValue, {8, 2});
     // Too large, the wrong way around, and an unknown type of ID
     expectCommand(CommandResult::BadValue, {9, 0, 0, 0, 0, 0, 0, 8, 0, 0});
@@ -171,143 +201,111 @@ void bad_commands_change_nothing() {
     TEST_ASSERT_EQUAL_UINT8(42, command.seconds);
 }
 
-void empty_allowlist_never_opens_the_gate() {
-    TransmitGate gate = gateWithClient(nullptr, 0);
-    gate.buttonPressed(1);
-    expectArm(CommandResult::NothingAllowed, gate.arm(kClient, 1, true, 2));
-    TEST_ASSERT_FALSE(gate.armed(2));
-    TEST_ASSERT_FALSE(gate.permits(allowedFrame(), 2));
-    TEST_ASSERT_FALSE(gate.permits(CanFrame(), 2));
-}
-
 void gate_needs_a_recent_press_for_every_opening() {
     TransmitGate gate = gateWithClient();
-    TEST_ASSERT_FALSE(gate.armed(0));
-    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 1, true, 0));
+    TEST_ASSERT_FALSE(gate.mayRead(0));
+    expectArm(CommandResult::NeedsButton, gate.allowReading(kClient, true, 0));
+    expectArm(CommandResult::NeedsButton,
+              gate.allowWriting(kClient, 1, true, 0));
     gate.buttonPressed(kSecond);
     const uint64_t end = kSecond + TransmitGate::kButtonValidUs;
-    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 1, true, end));
+    expectArm(CommandResult::NeedsButton,
+              gate.allowWriting(kClient, 1, true, end));
+    expectArm(CommandResult::NeedsButton, gate.allowReading(kClient, true, end));
     gate.buttonPressed(kSecond);
-    expectArm(CommandResult::BadValue, gate.arm(kClient, 0, true, end - 1));
-    expectArm(CommandResult::BadValue, gate.arm(kClient, 61, true, end - 1));
-    expectArm(CommandResult::Ok, gate.arm(kClient, 1, true, end - 1));
-    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 1, true, end - 1));
+    expectArm(CommandResult::BadValue,
+              gate.allowWriting(kClient, 0, true, end - 1));
+    expectArm(CommandResult::BadValue,
+              gate.allowWriting(kClient, 61, true, end - 1));
+    expectArm(CommandResult::Ok, gate.allowWriting(kClient, 1, true, end - 1));
+    expectArm(CommandResult::NeedsButton,
+              gate.allowWriting(kClient, 1, true, end - 1));
+    expectArm(CommandResult::NeedsButton,
+              gate.allowReading(kClient, true, end - 1));
 }
 
-void gate_closes_by_itself() {
+void writing_ends_by_itself() {
     TransmitGate gate = gateWithClient();
+    TEST_ASSERT_EQUAL_UINT8(0, gate.secondsToWrite(5));
     gate.buttonPressed(0);
-    expectArm(CommandResult::Ok, gate.arm(kClient, 2, true, 5));
-    TEST_ASSERT_TRUE(gate.permits(allowedFrame(), 5 + 2 * kSecond - 1));
-    TEST_ASSERT_FALSE(gate.permits(allowedFrame(), 5 + 2 * kSecond));
-    TEST_ASSERT_FALSE(gate.armed(5 + 2 * kSecond));
+    expectArm(CommandResult::Ok, gate.allowWriting(kClient, 2, true, 5));
+    TEST_ASSERT_EQUAL_UINT8(2, gate.secondsToWrite(5));
+    const uint64_t end = 5 + 2 * kSecond;
+    TEST_ASSERT_EQUAL_UINT64(end, gate.openUntilUs());
+    TEST_ASSERT_EQUAL_UINT8(1, gate.secondsToWrite(end - 1));
+    TEST_ASSERT_TRUE(gate.mayWrite(end - 1));
+    TEST_ASSERT_TRUE(gate.mayRead(end - 1));
+    TEST_ASSERT_FALSE(gate.mayWrite(end));
+    TEST_ASSERT_FALSE(gate.mayRead(end));
+    TEST_ASSERT_EQUAL_UINT8(0, gate.secondsToWrite(end));
     // A 32-bit number of milliseconds would start again here.
-    TEST_ASSERT_FALSE(gate.armed(5 + 4294967296ULL * 1000));
+    TEST_ASSERT_FALSE(gate.mayWrite(5 + 4294967296ULL * 1000));
 }
 
-void press_or_disarm_closes_the_gate() {
+void reading_never_allows_writing_and_stays() {
     TransmitGate gate = gateWithClient();
     gate.buttonPressed(0);
-    expectArm(CommandResult::Ok, gate.arm(kClient, 60, true, 1));
+    expectArm(CommandResult::Ok, gate.allowReading(kClient, true, 1));
+    TEST_ASSERT_TRUE(gate.mayRead(3600 * kSecond));
+    TEST_ASSERT_FALSE(gate.mayWrite(1));
+    TEST_ASSERT_EQUAL_UINT64(UINT64_MAX, gate.openUntilUs());
+    expectArm(CommandResult::NeedsButton,
+              gate.allowWriting(kClient, 60, true, 2));
+    // Another press is for writing, and doesn't end reading.
+    gate.buttonPressed(3);
+    TEST_ASSERT_TRUE(gate.mayRead(3));
+    expectArm(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 4));
+    TEST_ASSERT_FALSE(gate.mayWrite(4 + 60 * kSecond));
+    TEST_ASSERT_TRUE(gate.mayRead(4 + 60 * kSecond));
+    gate.setClient(0);
+    TEST_ASSERT_FALSE(gate.mayRead(5));
+}
+
+void press_or_close_ends_everything() {
+    TransmitGate gate = gateWithClient();
+    gate.buttonPressed(0);
+    expectArm(CommandResult::Ok, gate.allowReading(kClient, true, 1));
+    gate.buttonPressed(1);
+    expectArm(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 1));
     gate.buttonPressed(2);
-    TEST_ASSERT_FALSE(gate.armed(2));
+    TEST_ASSERT_FALSE(gate.mayWrite(2));
+    TEST_ASSERT_FALSE(gate.mayRead(2));
     // That press closed it and must not count for opening it again.
-    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 60, true, 3));
+    expectArm(CommandResult::NeedsButton,
+              gate.allowWriting(kClient, 60, true, 3));
     gate.buttonPressed(4);
-    gate.disarm();
-    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 60, true, 5));
-}
-
-void only_allowed_frames_pass() {
-    TransmitGate gate = gateWithClient();
-    gate.buttonPressed(0);
-    gate.arm(kClient, 60, true, 1);
-    TEST_ASSERT_TRUE(gate.permits(allowedFrame(), 2));
-
-    CanFrame frame = allowedFrame();
-    frame.data[1] = 0xa6;
-    TEST_ASSERT_FALSE(gate.permits(frame, 2));
-    frame = allowedFrame();
-    frame.data[0] = 0x11;
-    TEST_ASSERT_FALSE(gate.permits(frame, 2));
-    frame = allowedFrame();
-    frame.id = 0x124;
-    TEST_ASSERT_FALSE(gate.permits(frame, 2));
-    frame = allowedFrame();
-    frame.extended = true;
-    TEST_ASSERT_FALSE(gate.permits(frame, 2));
-    frame = allowedFrame();
-    frame.remote = true;
-    TEST_ASSERT_FALSE(gate.permits(frame, 2));
-    frame = allowedFrame();
-    frame.dlc = 3;
-    TEST_ASSERT_FALSE(gate.permits(frame, 2));
+    gate.close();
+    expectArm(CommandResult::NeedsButton, gate.allowReading(kClient, true, 5));
 }
 
 void only_the_client_of_the_press_can_open_the_gate() {
-    TransmitGate gate(kAllowed, 1);
+    TransmitGate gate;
     // Nobody trusted is connected, so this press counts for nobody.
     gate.buttonPressed(0);
-    expectArm(CommandResult::NeedsButton, gate.arm(0, 1, true, 1));
+    expectArm(CommandResult::NeedsButton, gate.allowWriting(0, 1, true, 1));
     gate.setClient(kClient);
-    expectArm(CommandResult::NeedsButton, gate.arm(kClient, 1, true, 1));
+    expectArm(CommandResult::NeedsButton, gate.allowReading(kClient, true, 1));
     gate.buttonPressed(2);
-    expectArm(CommandResult::NeedsButton, gate.arm(kClient + 1, 1, true, 3));
+    expectArm(CommandResult::NeedsButton,
+              gate.allowReading(kClient + 1, true, 3));
     gate.setClient(kClient + 1);
-    expectArm(CommandResult::NeedsButton, gate.arm(kClient + 1, 1, true, 3));
+    expectArm(CommandResult::NeedsButton,
+              gate.allowWriting(kClient + 1, 1, true, 3));
     gate.buttonPressed(4);
     gate.setClient(kClient + 1);
-    expectArm(CommandResult::Ok, gate.arm(kClient + 1, 1, true, 5));
+    expectArm(CommandResult::Ok, gate.allowWriting(kClient + 1, 1, true, 5));
     gate.setClient(0);
-    TEST_ASSERT_FALSE(gate.armed(6));
+    TEST_ASSERT_FALSE(gate.mayRead(6));
 }
 
 void gate_needs_a_proven_bit_rate() {
     TransmitGate gate = gateWithClient();
     gate.buttonPressed(0);
-    expectArm(CommandResult::RateNotProven, gate.arm(kClient, 1, false, 1));
-    TEST_ASSERT_FALSE(gate.armed(1));
-    expectArm(CommandResult::Ok, gate.arm(kClient, 1, true, 2));
-}
-
-void a_forgotten_mark_permits_only_exact_data() {
-    // The compiler warns about the missing fields. That is what is tested here.
-    AllowedFrame allowed = {};
-    allowed.id = 0x3ff;
-    allowed.length = 8;
-    TransmitGate gate = gateWithClient(&allowed, 1);
-    gate.buttonPressed(0);
-    gate.arm(kClient, 60, true, 1);
-    CanFrame frame = frameWithId(0x3ff, false);
-    frame.dlc = 8;
-    TEST_ASSERT_TRUE(gate.permits(frame, 2));
-
-    for (int bit = 0; bit < 64; bit++) {
-        CanFrame changed = frame;
-        changed.data[bit / 8] ^= 1 << (bit % 8);
-        TEST_ASSERT_FALSE(gate.permits(changed, 2));
-    }
-}
-
-void allowlist_mistakes_permit_nothing_extra() {
-    // A value in the open bits doesn't matter.
-    constexpr AllowedFrame value = {0x123, false, 2, {0x10, 0xa5}, {0, 0xf0}};
-    TransmitGate gate = gateWithClient(&value, 1);
-    gate.buttonPressed(0);
-    gate.arm(kClient, 60, true, 1);
-    CanFrame frame = allowedFrame();
-    TEST_ASSERT_TRUE(gate.permits(frame, 2));
-    frame.data[1] = 0x55;
-    TEST_ASSERT_TRUE(gate.permits(frame, 2));
-
-    // Longer than a frame can be
-    constexpr AllowedFrame tooLong = {0x123, false, 9, {}, {}};
-    TransmitGate other = gateWithClient(&tooLong, 1);
-    other.buttonPressed(0);
-    other.arm(kClient, 60, true, 1);
-    CanFrame longFrame = frameWithId(0x123, false);
-    longFrame.dlc = 9;
-    TEST_ASSERT_FALSE(other.permits(longFrame, 2));
+    expectArm(CommandResult::RateNotProven,
+              gate.allowWriting(kClient, 1, false, 1));
+    expectArm(CommandResult::RateNotProven, gate.allowReading(kClient, false, 1));
+    TEST_ASSERT_FALSE(gate.mayRead(1));
+    expectArm(CommandResult::Ok, gate.allowReading(kClient, true, 2));
 }
 
 void rate_proof_needs_clean_and_recent_frames() {
@@ -1004,17 +1002,18 @@ void status_has_the_documented_bytes() {
     status.filterMode = FilterMode::OnlyListed;
     status.filterSize = 1;
     status.leftOut = 0x0a0b;
+    status.secondsToWrite = 59;
     uint8_t out[kStatusSize];
     encodeStatus(status, out);
     const uint8_t expected[] = {1, 0x39, 1, 0, 250, 0, 1, 2, 3, 0,
                                 4, 3,    2, 1, 4,   0, 0, 0, 5, 0,
                                 0, 0,    6, 0, 0,   0, 7, 0, 0, 0,
                                 8, 7,    6, 5, 4,   3, 2, 1, 1, 0x0b,
-                                0x0a, 0, 0};
+                                0x0a, 0, 0, 59};
     TEST_ASSERT_EQUAL(sizeof(expected), kStatusSize);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, kStatusSize);
     status = Status();
-    status.armed = true;
+    status.maySend = true;
     status.mtuTooSmall = true;
     status.normalMode = true;
     encodeStatus(status, out);
@@ -1031,14 +1030,14 @@ void status_has_the_documented_bytes() {
 
 // The example in docs/protocol.md
 void version_answer_has_the_documented_bytes() {
-    expectAnswer({0x81, 0, 1, 0, 0, 1, 0xc3, 0, 0x10, 32, 3, 0, 0, 0}, 0x01,
-                 CommandResult::Ok, {{1, 0, 0}, 4096, featuresOf(false)});
+    expectAnswer({0x81, 0, 2, 0, 0, 1, 0xc3, 0, 0x10, 32, 15, 0, 0, 0}, 0x01,
+                 CommandResult::Ok, {{2, 0, 0}, 4096, kFeatures});
     expectAnswer({0x81, 0, 2, 3, 4, 1, 0xc3, 6, 5, 32, 0x0a, 9, 8, 7}, 0x01,
                  CommandResult::Ok, {{2, 3, 4}, 0x0506, 0x0708090a});
 }
 
 void other_answers_have_no_version() {
-    const Version version = {{1, 0, 0}, 4096, featuresOf(false)};
+    const Version version = {{2, 0, 0}, 4096, kFeatures};
     expectAnswer({0x81, 2}, 0x01, CommandResult::BadLength, version);
     expectAnswer({0x83, 0}, 0x03, CommandResult::Ok, version);
     expectAnswer({0x83, 3}, 0x03, CommandResult::BadValue, version);
@@ -1051,24 +1050,22 @@ void features_have_the_documented_bits() {
     TEST_ASSERT_EQUAL_HEX32(0x01, kFindsBitrate);
     TEST_ASSERT_EQUAL_HEX32(0x02, kSendsHistory);
     TEST_ASSERT_EQUAL_HEX32(0x04, kCanSend);
-    TEST_ASSERT_EQUAL_HEX32(0x03, featuresOf(false));
-    TEST_ASSERT_EQUAL_HEX32(0x07, featuresOf(true));
+    TEST_ASSERT_EQUAL_HEX32(0x08, kTalksToVotol);
+    TEST_ASSERT_EQUAL_HEX32(0x0f, kFeatures);
 }
 
 int main() {
     UNITY_BEGIN();
     RUN_TEST(valid_commands);
+    RUN_TEST(a_changed_bit_in_the_settings_is_found);
     RUN_TEST(commands_need_their_exact_length);
     RUN_TEST(bad_commands_change_nothing);
-    RUN_TEST(empty_allowlist_never_opens_the_gate);
     RUN_TEST(gate_needs_a_recent_press_for_every_opening);
-    RUN_TEST(gate_closes_by_itself);
-    RUN_TEST(press_or_disarm_closes_the_gate);
-    RUN_TEST(only_allowed_frames_pass);
+    RUN_TEST(writing_ends_by_itself);
+    RUN_TEST(reading_never_allows_writing_and_stays);
+    RUN_TEST(press_or_close_ends_everything);
     RUN_TEST(only_the_client_of_the_press_can_open_the_gate);
     RUN_TEST(gate_needs_a_proven_bit_rate);
-    RUN_TEST(a_forgotten_mark_permits_only_exact_data);
-    RUN_TEST(allowlist_mistakes_permit_nothing_extra);
     RUN_TEST(rate_proof_needs_clean_and_recent_frames);
     RUN_TEST(filter_records_everything_unless_told_otherwise);
     RUN_TEST(filter_compares_both_limits_and_the_type);

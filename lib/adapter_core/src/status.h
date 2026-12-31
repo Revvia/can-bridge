@@ -13,7 +13,8 @@ enum class BusState : uint8_t {
 
 struct Status {
     bool streaming = false;
-    bool armed = false;
+    // Something may be sent now
+    bool maySend = false;
     bool mtuTooSmall = false;
     bool detecting = false;
     // Read back from the hardware when the bus was opened
@@ -34,10 +35,12 @@ struct Status {
     // Ranges in the ID filter
     uint8_t filterSize = 0;
     uint32_t leftOut = 0;
+    // How long settings may still be written
+    uint8_t secondsToWrite = 0;
 };
 
 // docs/protocol.md has the format. New fields only go to the end.
 constexpr uint8_t kStatusVersion = 1;
-constexpr size_t kStatusSize = 43;
+constexpr size_t kStatusSize = 44;
 
 void encodeStatus(const Status &status, uint8_t (&out)[kStatusSize]);
