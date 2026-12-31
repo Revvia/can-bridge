@@ -75,7 +75,7 @@ The answer is the first byte of the command with `80` added, then a result:
 | 10 | The answer of the controller is damaged or incomplete |
 | 11 | The controller refused the settings, and stored nothing |
 | 12 | Read the settings first, in this connection. Or the calibration in them can't be right. |
-| 13 | Another adapter talks to the controller. Only one can do that at a time. |
+| 13 | Another adapter talks to the controller. Only one can do that at a time. After a write, see [below](#commands-for-a-votol-controller). |
 | 14 | The message didn't get onto the bus completely, so the controller did nothing. Or its permission ended before it began. After a write, see [below](#commands-for-a-votol-controller). |
 | 15 | The MTU is too small for the settings |
 
@@ -136,7 +136,7 @@ as result 9.
   means that the controller accepted the settings. It stores them after that, and only
   uses some of them after a restart. Until then, reading gives back what was written,
   stored or not. So only reading after a restart shows what was stored. **This is also
-  true for a write that failed (results 9, 11 and 14):** it stores nothing or everything,
+  true for a write that failed (results 9, 11, 13 and 14):** it stores nothing or everything,
   but until a restart, reading can give a mix of old and new settings. Don't use that for
   another write.
 - **`13`, restart:** the drive is off for about 4 seconds. `93 00` comes before that. Until

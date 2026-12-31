@@ -473,6 +473,8 @@ void an_answer_just_before_closing_counts() {
     Fixture f;
     f.run(kSecond);
     f.allow();
+    hardware.onSent = nullptr;
+    hardware.confirms = false;
     f.can.ask(requestFor(Kind::ReadSettings));
 
     while (hardware.sent.empty()) {
@@ -480,9 +482,12 @@ void an_answer_just_before_closing_counts() {
     }
 
     // It is in the driver, and the task didn't look yet.
+    hardware.alerts |= TWAI_ALERT_TX_SUCCESS;
+    controllerHears(hardware.sent[0]);
     f.can.allow(false, 0);
     f.run(20000);
     f.expect(CommandResult::Ok);
+    TEST_ASSERT_EQUAL(1, f.can.stats().sent);
 }
 
 void a_frame_that_the_driver_refuses_is_reported() {

@@ -77,6 +77,7 @@ class Controller:
 
         if self.block is not None and now - self.last > UNFINISHED:
             self.say("  a write was not finished, so nothing is stored")
+            self.mix(self.block[4:123])
             self.block = None
 
         is_late = now - self.last > UNFINISHED
@@ -146,6 +147,10 @@ class Controller:
             + bytes.fromhex("000000000000000000333200000900")
         )
 
+    def mix(self, received):
+        """Reading gives what arrived of a failed write, until the next restart."""
+        self.shown = received + self.shown[len(received) :]
+
     def take_block(self, data):
         if not self.block and data[:2] != b"\x37\x5a":
             self.block = None
@@ -162,6 +167,7 @@ class Controller:
 
         if crc16(settings) != int.from_bytes(block[123:125], "little"):
             self.say("  refused: wrong checksum")
+            self.mix(settings)
             return [b"\xaa" + bytes(7)]
 
         self.shown = settings

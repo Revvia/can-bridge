@@ -70,12 +70,20 @@ class ControllerTest(unittest.TestCase):
         frames = self.written()
         frames[5] = bytes(8)
         self.assertEqual(self.send(frames)[0][0], 0xAA)
+        self.stays_mixed_until_a_restart(frames[5])
+
+    def stays_mixed_until_a_restart(self, received):
+        self.assertEqual(self.read()[5], received)
+        self.send([bytes.fromhex("0255aaaa00aa0000")])
+        self.now += 2
         self.assertEqual(self.read()[1:], recorded("kRecordedRead")[1:])
 
     def test_missing_frame_is_not_answered(self):
-        self.assertEqual(self.send(self.written()[:-1]), [])
+        frames = self.written()
+        self.assertNotEqual(frames[5], recorded("kRecordedRead")[5])
+        self.assertEqual(self.send(frames[:-1]), [])
         self.now += 0.6
-        self.assertEqual(len(self.read()), 17)
+        self.stays_mixed_until_a_restart(frames[5])
 
     def test_dangerous_requests_are_shown(self):
         self.send([bytes.fromhex("0655aaaa00000000")])
