@@ -186,6 +186,10 @@ class Controller:
         return [bytes.fromhex("5500333200000900")]
 
 
+# Frames also have such digits, but not at the beginning.
+VERSION = re.compile(rb"(^|\r)[0-9a-f]{7}[^\r]*\r")
+
+
 class Canable:
     def __init__(self, port):
         # Nothing here may wait forever, because the adapter sometimes hangs.
@@ -205,11 +209,11 @@ class Canable:
 
     def open(self, bitrate="S5"):
         # The first line ends whatever another program left there. What comes before the
-        # version is from before, too. Frames also have such digits, but not at the beginning.
+        # version is from before, too.
         self.write("?" * 160 + "\rC\rV\r")
         text = b""
 
-        while not re.search(rb"(^|\r)[0-9a-f]{7}[^\r]*\r", text):
+        while not VERSION.search(text):
             if not select.select([self.file], [], [], 1)[0]:
                 raise TimeoutError
 

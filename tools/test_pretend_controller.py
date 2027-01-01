@@ -120,5 +120,16 @@ class ControllerTest(unittest.TestCase):
             self.assertIsNone(pretend.parse(damaged), damaged)
 
 
+class VersionTest(unittest.TestCase):
+    def test_takes_no_frame_for_it(self):
+        version = b"16e7497-dirty github.com/normaldotcom/canable2.git\r"
+
+        for before in (b"", b"\r", b"t7ef80001020304050607\r"):
+            self.assertTrue(pretend.VERSION.search(before + version))
+
+        self.assertFalse(pretend.VERSION.search(b"t7ef80001020304050607\r\r" * 2))
+        self.assertFalse(pretend.VERSION.search(version[:-1]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -84,7 +84,7 @@ static intr_handle_t usb_ih;
 // Both change the same transfer and the same registers, and a change could get lost.
 static portMUX_TYPE _lock = portMUX_INITIALIZER_UNLOCKED;
 
-// Changed: waiting for the chip had no end.
+// Changed: waiting for the chip had no end. After a while, it goes on regardless.
 #define WAIT_FOR(condition) for (int i = 0; i < 10000 && !(condition); i++) {}
 
 static uint32_t _setup_packet[2];
@@ -538,8 +538,7 @@ void dcd_edpt_stall(uint8_t rhport, uint8_t ep_addr)
     } else {
       // Asserting GONAK is required to STALL an OUT endpoint.
       // Simpler to use polling here, we don't use the "B"OUTNAKEFF interrupt
-      // anyway, and it can't be cleared by user code. If this while loop never
-      // finishes, we have bigger problems than just the stack.
+      // anyway, and it can't be cleared by user code.
       USB0.dctl |= USB_SGOUTNAK_M;
       WAIT_FOR((USB0.gintsts & USB_GOUTNAKEFF_M) != 0);
 
@@ -972,6 +971,7 @@ static void _dcd_int_handler(void* arg)
                  USB_INCOMPISOIN_M |
                  USB_INCOMPIP_M    |
                  USB_FETSUSP_M     |
+                 USB_DISCONNINT_M  | // Changed: this is enabled, and only the "|=" cleared it.
                  USB_PTXFEMP_M;
 }
 

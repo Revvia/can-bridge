@@ -53,5 +53,8 @@ Connect the adapter to the computer with a normal, uncut data cable, on the bus 
 28. **Another program:** record with [python-can](recording.md#over-usb), and with SavvyCAN or `slcand` if you have them. Send a frame with it: the CANable gets it. With the program set to only listen, sending does nothing.
 29. **Settings:** do tests 19 to 23 again with "USB Adapter" in Revvia, and once on a phone with a USB-C cable. In test 22, also close the tab during a write.
 30. **Install again with Revvia's install page.** With a phone paired and Revvia connected over USB, press "Install Adapter Firmware" on the Capture page, then "Install". It asks to disconnect first. Do that, hold the button on the side until the green light comes on, and install. The phone connects without pairing.
+31. **Sleep:** with the adapter on power that stays on, let the computer sleep for a minute while Revvia records over USB, and once with the port closed. Afterwards recording works, without plugging in again.
+32. **Plug in again:** with the adapter on other power too, unplug USB while another program records, and plug it in again. Recording works again.
+33. **A refused request:** while another program records on a full bus, run `sudo lsusb -v -d 303a:4001`. Recording goes on.
 
 Only then use it with [a vehicle](../README.md#connect-it-to-a-can-bus), parked. Read first, and compare the settings with those from another adapter before the first write.

@@ -111,7 +111,9 @@ LAWICEL CANUSB:
 | `V`, `N` | Version and serial number. Every adapter has the same number. |
 
 When a program closes the port without `C`, the adapter goes on listening, but sends nothing
-until the next `O`. So ignore everything that comes before the answer to `O`.
+until the next `O`. So ignore everything that comes before the answer to `O`. The same when
+the computer slept while the port was open: the adapter still gives frames, but send `O` again
+before sending.
 A filter of a phone that is connected also counts here.
 
 The answer to a frame is `z`, or `Z` for a 29-bit ID. It means that the frame waits to be sent,

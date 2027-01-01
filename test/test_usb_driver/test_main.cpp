@@ -135,6 +135,21 @@ void what_comes_during_an_interrupt_waits_for_the_next() {
     TEST_ASSERT_BITS_HIGH(kLater, USB0.gintsts.value);
 }
 
+// Otherwise it would interrupt again and again.
+void every_interrupt_that_is_on_gets_cleared() {
+    // These follow other registers.
+    constexpr uint32_t kReadOnly = USB_RXFLVI_M | USB_IEPINT_M | USB_OEPINT_M | USB_OTGINT_M;
+
+    dcd_init(0);
+
+    for (uint32_t bit = 1; bit != 0; bit <<= 1) {
+        if (USB0.gintmsk & bit & ~kReadOnly) {
+            interrupt(bit);
+            TEST_ASSERT_EQUAL_HEX32(0, USB0.gintsts.value);
+        }
+    }
+}
+
 // Every change of the shared register is checked in tearDown().
 void sends_a_packet() {
     uint8_t text[] = {'t', 'e', 's', 't'};
@@ -187,9 +202,13 @@ void a_transfer_changes_only_under_the_lock() {
 }
 
 void a_closed_endpoint_takes_no_transfer() {
+    static uint16_t size;
     uint8_t byte = 'a';
 
+    // Starting a transfer divides by this, so it only changes under the lock.
+    onLock = [] { size = xfer_status[kSending][TUSB_DIR_IN].max_size; };
     dcd_edpt_close_all(0);
+    TEST_ASSERT_EQUAL(64, size);
     TEST_ASSERT_FALSE(dcd_edpt_xfer(0, kSendingAddress, &byte, 1));
     TEST_ASSERT_EQUAL_HEX32(0, USB0.in_ep_reg[kSending].dieptsiz);
 }
@@ -300,6 +319,7 @@ int main() {
     RUN_TEST(a_reset_by_the_computer_forgets_the_address);
     RUN_TEST(sleeping_is_not_unplugging);
     RUN_TEST(what_comes_during_an_interrupt_waits_for_the_next);
+    RUN_TEST(every_interrupt_that_is_on_gets_cleared);
     RUN_TEST(sends_a_packet);
     RUN_TEST(a_transfer_changes_only_under_the_lock);
     RUN_TEST(a_closed_endpoint_takes_no_transfer);
