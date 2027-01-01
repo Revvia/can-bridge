@@ -258,7 +258,7 @@ def find_port():
     return ports[0]
 
 
-def play(canable, controller):
+def expect_empty_bus(canable):
     listen_until = time.monotonic() + 2
 
     while time.monotonic() < listen_until:
@@ -270,39 +270,54 @@ def play(canable, controller):
                 "nothing else on it, so it stops here."
             )
 
-    print("Nothing else is here. Playing a controller. End with Ctrl+C.")
-    asked_at = None
-    next_at = 0.0
-    alone = 0
 
-    while True:
-        for frame_id, data in canable.read(0.01):
+class Player:
+    """Connects the controller with the bus. Call step() again and again."""
+
+    def __init__(self, canable, controller):
+        self.canable = canable
+        self.controller = controller
+        self.asked_at = None
+        self.next_at = 0.0
+        self.alone = 0
+
+    def step(self, seconds):
+        for frame_id, data in self.canable.read(seconds):
             now = time.monotonic()
 
             if frame_id != REQUEST or len(data) != 8:
-                print(f"!!! NOT FOR A CONTROLLER: {frame_id} {data.hex()}")
+                self.controller.say(f"!!! NOT FOR A CONTROLLER: {frame_id} {data.hex()}")
                 continue
 
-            asked_at = now
-            alone = 0
+            self.asked_at = now
+            self.alone = 0
 
-            for answer in controller.hear(data, now):
-                canable.send(ANSWER, answer)
+            for answer in self.controller.hear(data, now):
+                self.canable.send(ANSWER, answer)
 
         now = time.monotonic()
-        is_asked = asked_at is not None and now - asked_at < 10
+        is_asked = self.asked_at is not None and now - self.asked_at < 10
 
         # While the adapter only listens, nobody confirms frames. Then the first one is
         # repeated all the time, and the others only wait.
-        if now >= next_at and now >= controller.off_until:
-            if alone == 20:
+        if now >= self.next_at and now >= self.controller.off_until:
+            if self.alone == 20:
                 # Also throws away the frames that nobody confirmed
-                canable.open()
-                alone = 0
+                self.canable.open()
+                self.alone = 0
 
-            alone += 0 if is_asked else 1
-            next_at = now + (0.05 if is_asked else 2)
-            canable.send(0x100, bytes(8))
+            self.alone += 0 if is_asked else 1
+            self.next_at = now + (0.05 if is_asked else 2)
+            self.canable.send(0x100, bytes(8))
+
+
+def play(canable, controller):
+    expect_empty_bus(canable)
+    print("Nothing else is here. Playing a controller. End with Ctrl+C.")
+    player = Player(canable, controller)
+
+    while True:
+        player.step(0.01)
 
 
 def main():

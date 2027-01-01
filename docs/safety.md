@@ -157,12 +157,12 @@ ports can read and write settings. It needs the same commands as a phone for tha
 web page has to ask first. While a phone uses the adapter, a program over USB can only listen,
 and the other way around.
 
-USB doesn't say when a program is gone. After 5 seconds of silence, the adapter ends the
+USB doesn't always say when a program is gone. After 5 seconds of silence, the adapter ends the
 connection and what it allowed. Programs for other CAN adapters (slcan) can only listen: the
 adapter refuses every frame that they want to send.
 
-No program can restart the adapter over USB, by opening the port or with signals. For a new
-firmware, somebody has to hold the button on the side.
+Once the adapter has started, no program can restart it over USB, by opening the port or with
+signals. For a new firmware, somebody has to hold the button on the side.
 
 ## Untested
 

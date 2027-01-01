@@ -54,8 +54,8 @@ Or with [python-can](https://python-can.readthedocs.io/):
 python3 -m can.logger -i slcan -c /dev/ttyACM0 -b 250000 -f recording.log
 ```
 
-If the last program crashed, unplug the adapter and plug it in again first. Otherwise the recording can
-begin with old frames.
+If the last program crashed, the recording can begin with a frame or two from before. To avoid
+that, unplug the adapter and plug it in again first.
 
 The [list of commands](protocol.md#with-other-can-programs-slcan) has the other bit rates.
 

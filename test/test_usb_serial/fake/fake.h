@@ -15,21 +15,30 @@ struct FakeUsb {
     // A program has the port open, with DTR.
     bool isOpen = false;
     bool isReading = true;
+    // How much the computer takes at once
+    size_t portion = 64;
     // What the library holds and didn't send yet. It has room for 64 bytes.
     std::string held;
     std::string received;
     std::deque<char> input;
     bool mayRestart = true;
+    size_t inputSize = 0;
+    void (*onSent)(void *, const char *, int32_t, void *) = nullptr;
+    int notified = 0;
     bool begun = false;
     bool startedAfterPort = false;
     int waits = 0;
     uint32_t waited = 0;
 
-    // The computer takes a packet.
+    // The computer takes something, and the library says so.
     void take() {
-        if (isOpen && isReading) {
-            received += held;
-            held.clear();
+        if (isOpen && isReading && !held.empty()) {
+            received += held.substr(0, portion);
+            held.erase(0, portion);
+
+            if (onSent) {
+                onSent(nullptr, "", 0, nullptr);
+            }
         }
     }
 };
@@ -50,9 +59,13 @@ constexpr int CDC_COMM_SUBCLASS_ABSTRACT_CONTROL_MODEL = 2;
 inline bool tud_cdc_connected() { return fakeUsb.isOpen; }
 
 struct USBCDC {
-    void setRxBufferSize(size_t) {}
+    void setRxBufferSize(size_t size) { fakeUsb.inputSize = size; }
     void enableReboot(bool on) { fakeUsb.mayRestart = on; }
-    void onEvent(int, EventHandler) {}
+    void onEvent(int event, EventHandler handler) {
+        if (event == ARDUINO_USB_CDC_TX_EVENT) {
+            fakeUsb.onSent = handler;
+        }
+    }
     void begin() { fakeUsb.begun = true; }
     int read() {
         if (fakeUsb.input.empty()) {
@@ -137,11 +150,10 @@ inline size_t xStreamBufferReceive(StreamBufferHandle_t buffer, void *out, size_
 
     return size;
 }
-inline void xTaskNotifyGive(TaskHandle_t) {}
+inline void xTaskNotifyGive(TaskHandle_t) { fakeUsb.notified += 1; }
 // The computer does something while the task waits.
 inline uint32_t ulTaskNotifyTake(int, TickType_t ticks) {
     fakeUsb.waits += 1;
-    fakeUsb.waited += ticks;
 
     if (!fakeUsb.isReading && fakeUsb.waits > 100) {
         fakeUsb.isOpen = false;
@@ -149,5 +161,13 @@ inline uint32_t ulTaskNotifyTake(int, TickType_t ticks) {
 
     fakeUsb.take();
 
-    return 1;
+    // Without a notification, it sleeps the whole time.
+    if (fakeUsb.notified == 0) {
+        fakeUsb.waited += ticks;
+    }
+
+    const int notified = fakeUsb.notified;
+    fakeUsb.notified = 0;
+
+    return notified;
 }

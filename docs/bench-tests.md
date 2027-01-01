@@ -44,12 +44,14 @@ detail was checked. The others have not been done yet. With version 2.0, only pa
 
 Connect the adapter to the computer with a normal, uncut data cable, on the bus of test 13. Close everything else that uses its serial port.
 
+**Most of this runs by itself,** in about two minutes: `python3 tools/desk_test.py`, with the USB CAN adapter of test 17 and nothing else on the bus. It checks the name, that programs can't restart the adapter, a full bus, slow and hanging programs, slcan, and reading, writing and restarting, also when the port closes during a write. What follows is what it can't see: the light, the buttons, Bluetooth and Revvia.
+
 24. **Open it:** in Chrome or Edge, choose "USB CAN Adapter as serial port" on Revvia's Capture page and start. In the list, it is called "Revvia CAN Bridge". The light becomes steady blue or flickers green, and doesn't go dark for a moment first, which would be a restart.
 25. **Record** as in test 15, also with unplugging.
 26. **One at a time:** connect a paired phone during this. Revvia on the phone says that the adapter is in use. Stop on the computer: the phone can connect.
 27. **Close the tab without stopping.** After at most 5 seconds, the light goes back to the slow pulse.
 28. **Another program:** record with [python-can](recording.md#over-usb), and with SavvyCAN or `slcand` if you have them. Sending with it does nothing, and the bus stays silent.
 29. **Settings:** do tests 19 to 23 again with "USB Adapter" in Revvia, and once on a phone with a USB-C cable. In test 22, also close the tab during a write.
-30. **Install again with Revvia's install page.** With a phone paired and Revvia connected over USB, press "Install Adapter Firmware" on the Capture page, then "Install". It asks to disconnect first. Do that, and install. The phone connects without pairing.
+30. **Install again with Revvia's install page.** With a phone paired and Revvia connected over USB, press "Install Adapter Firmware" on the Capture page, then "Install". It asks to disconnect first. Do that, hold the button on the side until the green light comes on, and install. The phone connects without pairing.
 
 Only then use it with [a vehicle](../README.md#connect-it-to-a-can-bus), parked. Read first, and compare the settings with those from another adapter before the first write.

@@ -19,8 +19,9 @@ public:
 // What Bluetooth has, as lines of text on a serial port. docs/protocol.md has the format.
 // Everything that isn't such a line is for somebody else, see takeLine().
 //
-// A serial port doesn't say when the program at the other end is gone. So a client has to
-// say something again and again, and the status each second is its reminder.
+// A serial port doesn't always say when the program at the other end is gone, for example not
+// with WebUSB, or when the program hangs. So a client has to say something again and again,
+// and the status each second is its reminder.
 class UsbLink : public ClientLink {
 public:
     static constexpr uint64_t kPatienceUs = 5000000;

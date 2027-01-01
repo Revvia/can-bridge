@@ -189,8 +189,8 @@ void UsbLink::publishStatus(const uint8_t (&data)[kStatusSize]) {
     }
 }
 
-// Writes a line completely or not at all. While no computer is connected, the driver throws
-// away the oldest, which the next client notices by the checksum.
+// Writes a line completely or not at all. While no program has the port open, nothing is
+// kept. The next one can get the end of an old line, and notices that by the checksum.
 bool UsbLink::send(char kind, const uint8_t *data, size_t size, size_t reserved) {
     static char line[2 * kMaxPacketSize + kLineExtra];
     static uint8_t message[1 + kMaxPacketSize];

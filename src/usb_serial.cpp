@@ -39,9 +39,11 @@ void run(void *self) {
 
 }  // namespace
 
+// Runs before anything else needs memory, so nothing here can fail for lack of it.
 void UsbSerial::begin() {
     waiting = xStreamBufferCreate(kSize, 1);
-    // More important than loop(), less than CAN
+    // More important than loop(), less than CAN. On the core of loop(), the only one that
+    // writes: the memory allows one writer, and waking this from another core isn't safe.
     xTaskCreatePinnedToCore(run, "usb", 3072, this, 5, &task, 1);
 
     device().setRxBufferSize(1024);
@@ -80,7 +82,8 @@ void UsbSerial::passOn() {
         xStreamBufferReceive(waiting, packet, sizeof(packet), portMAX_DELAY);
     size_t sent = 0;
 
-    // What is left when the program is gone is thrown away.
+    // What is left when the program is gone is thrown away. Only the last packet can still
+    // be in the library, and reach the next program.
     while (sent < size && connected()) {
         // The library would wait forever for more room than this.
         const size_t room = std::max(device().availableForWrite(), 0);

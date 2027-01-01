@@ -31,7 +31,9 @@ void work() {
     } catch (const Idle &) {
     }
 
-    fakeUsb.take();
+    while (fakeUsb.isOpen && fakeUsb.isReading && !fakeUsb.held.empty()) {
+        fakeUsb.take();
+    }
 }
 
 }  // namespace
@@ -56,7 +58,8 @@ void has_its_own_name() {
 void no_program_can_restart_it() { TEST_ASSERT_FALSE(fakeUsb.mayRestart); }
 
 void sends_everything_in_order() {
-    // As much as fits, in parts of other sizes than a packet
+    // As much as fits, in parts of other sizes than a packet, on both sides
+    fakeUsb.portion = 10;
     const std::string text = numbers(UsbSerial::kSize);
 
     for (size_t at = 0; at < text.size(); at += 97) {
@@ -66,6 +69,9 @@ void sends_everything_in_order() {
     TEST_ASSERT_EQUAL(0, port.room());
     work();
     TEST_ASSERT_TRUE(fakeUsb.received == text);
+    // It goes on as soon as there is room. Waiting for its turn would be far too slow.
+    TEST_ASSERT_GREATER_THAN(0, fakeUsb.waits);
+    TEST_ASSERT_EQUAL(0, fakeUsb.waited);
     TEST_ASSERT_EQUAL(UsbSerial::kSize, port.room());
 }
 
@@ -80,7 +86,7 @@ void waits_for_a_slow_computer() {
     TEST_ASSERT_GREATER_THAN(100, fakeUsb.waited);
 }
 
-void the_next_program_gets_nothing_old() {
+void forgets_what_a_closed_program_did_not_take() {
     fakeUsb.isReading = false;
     send(numbers(1000));
     work();
@@ -90,6 +96,8 @@ void the_next_program_gets_nothing_old() {
     send("old");
     TEST_ASSERT_EQUAL(UsbSerial::kSize, port.room());
 
+    // Only what the library has already can't be taken back.
+    TEST_ASSERT_EQUAL(64, fakeUsb.held.size());
     fakeUsb.held.clear();
     fakeUsb.isReading = true;
     fakeUsb.isOpen = true;
@@ -99,6 +107,8 @@ void the_next_program_gets_nothing_old() {
 }
 
 void reads() {
+    // The longest command is a write, with less than 300 characters.
+    TEST_ASSERT_GREATER_THAN(300, fakeUsb.inputSize);
     TEST_ASSERT_EQUAL(-1, port.read());
     fakeUsb.input = {'a', '\xff'};
     TEST_ASSERT_EQUAL('a', port.read());
@@ -112,7 +122,7 @@ int main() {
     RUN_TEST(no_program_can_restart_it);
     RUN_TEST(sends_everything_in_order);
     RUN_TEST(waits_for_a_slow_computer);
-    RUN_TEST(the_next_program_gets_nothing_old);
+    RUN_TEST(forgets_what_a_closed_program_did_not_take);
     RUN_TEST(reads);
     return UNITY_END();
 }

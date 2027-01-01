@@ -70,7 +70,7 @@ byte first. The content is the same as over Bluetooth:
 For example, hello is `!H01020304461E`, the question for the version is `!C01BE48`, and
 still there is `!KAFF9`.
 
-- **Answer each status with `K`.** USB doesn't tell the adapter when a program is gone. So after
+- **Answer each status with `K`.** USB doesn't always tell the adapter when a program is gone. So after
   5 seconds without a message, the connection ends, and so does everything that it allowed.
 - Begin with a carriage return, which ends half a line from before. The adapter does the same, so
   ignore empty lines.
@@ -79,8 +79,8 @@ still there is `!KAFF9`.
 - When the computer reads too slowly, frames are lost and counted, as over Bluetooth.
 - The port is called "Revvia CAN Bridge", and has the USB IDs `303A:4001`. Other devices with
   an Espressif chip can have the same IDs, so only the answer to hello shows that it is this
-  adapter. While it waits for a new firmware, it is "USB JTAG/serial debug unit" with
-  `303A:1001`, as with a firmware before 2.1.
+  adapter. While it waits for a new firmware, and for a moment when it starts, it is "USB
+  JTAG/serial debug unit" with `303A:1001`. With a firmware before 2.1, it always is.
 - **Turn on DTR,** or nothing arrives. Most programs do that when they open the port.
 - Opening the port doesn't restart the adapter. After it was plugged in, it can take a moment, so
   say hello again every half second until the answer comes.

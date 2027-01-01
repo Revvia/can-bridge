@@ -87,8 +87,8 @@ CAN base and start again at step 5. This always works, also after an installatio
 interrupted, because the download mode is built into the chip.
 
 The long name in step 7 fits every board with this kind of chip, which is why no other one
-may be connected. The adapter only has it in download mode. Otherwise it is called "Revvia CAN
-Bridge", and can't be installed on. Other USB devices can't be chosen by mistake.
+may be connected. From firmware 2.1 on, the adapter only has it in download mode, and is
+called "Revvia CAN Bridge" otherwise. Other USB devices can't be chosen by mistake.
 
 ## Installing again
 
@@ -139,6 +139,7 @@ The [tests at the desk](bench-tests.md) check everything else.
 - `tools/ble2candump.py`: converts a saved Bluetooth recording
 - `tools/pretend_controller.py`: plays a controller through a USB CAN adapter, for tests at a
   desk
+- `tools/desk_test.py`: tests the real adapter over USB, with a USB CAN adapter
 - `tools/package.py`: builds one file for installing, and refuses it without
   room for two copies, which a later update over Bluetooth needs
 - [protocol.md](protocol.md): Bluetooth and USB, for other programs
