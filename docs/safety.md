@@ -175,6 +175,7 @@ doesn't acknowledge frames either. The rest was only tested on a computer:
   the same, byte for byte, as the ones of the blue Votol adapter that were recorded on a
   Metacycle.
 - Restarting a real controller with `13`: not confirmed
+- That phones stay paired when Revvia's install page installs again
 - Live values from a real controller
 - What happens on a real controller when a write fails or is interrupted
 - Everything else on the device: the other LED signals, forgetting the phones with the
