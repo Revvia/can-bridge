@@ -87,7 +87,7 @@ CAN base and start again at step 5. This always works, also after an installatio
 interrupted, because the download mode is built into the chip.
 
 The long name in step 7 fits every board with this kind of chip, which is why no other one
-may be connected. From firmware 2.1 on, the adapter only has it in download mode, and is
+may be connected. From firmware 2.2 on, the adapter only has it in download mode, and is
 called "Revvia CAN Bridge" otherwise. Other USB devices can't be chosen by mistake.
 
 ## Installing again

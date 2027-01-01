@@ -43,7 +43,7 @@ With the adapter, only Chrome on Linux was tried, and pairing worked.
 
 ## USB
 
-Since version 2.1. The USB-C port is a serial port, and every bit rate of it works. There
+Since version 2.2. The USB-C port is a serial port, and every bit rate of it works. There
 is no pairing. Each message is one line:
 
 `!`, a letter, the content in hexadecimal with capital letters, a checksum, and a carriage return
@@ -80,7 +80,7 @@ still there is `!KAFF9`.
 - The port is called "Revvia CAN Bridge", and has the USB IDs `303A:4001`. Other devices with
   an Espressif chip can have the same IDs, so only the answer to hello shows that it is this
   adapter. While it waits for a new firmware, and for a moment when it starts, it is "USB
-  JTAG/serial debug unit" with `303A:1001`. With a firmware before 2.1, it always is.
+  JTAG/serial debug unit" with `303A:1001`. With a firmware before 2.2, it always is.
 - **Turn on DTR,** or nothing arrives. Most programs do that when they open the port.
 - Opening the port doesn't restart the adapter. After it was plugged in, it can take a moment, so
   say hello again every half second until the answer comes.
@@ -93,9 +93,8 @@ status, with bit `80` set, and every command of it gets result 17.
 ### With other CAN programs (slcan)
 
 Programs for serial CAN adapters, such as `slcand`, python-can and SavvyCAN, can record and
-send any frame over USB. Sending needs version 2.2: with 2.1, `O` only listens. Only
-python-can was tried, with a simulated adapter. They use the text commands of the
-LAWICEL CANUSB:
+send any frame over USB. Only python-can was tried, with a simulated adapter. They use the text
+commands of the LAWICEL CANUSB:
 
 | Command | |
 | --- | --- |
@@ -145,7 +144,7 @@ command and wait for its answer before the next.
 | `02`, bit rate (2 bytes) | Bit rate in kbit/s: 125 (`02 7D 00`), 250 (`02 FA 00`), 500 (`02 F4 01`) or 1000 (`02 E8 03`). 0 (`02 00 00`) finds it, which takes up to 9 seconds and needs traffic. After a start it is 250. |
 | `03`, history (1 byte) | Start the frames. History 0 begins now, 1 begins with the oldest frame in memory. |
 | `04` | Stop the frames. Recording into memory continues. |
-| `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. |
+| `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. Until the adapter starts again, Revvia then says for each recording that frames are missing. |
 | `06`, mode (1 byte), seconds (1 byte) | What may be sent. Mode 0 with 0 seconds: nothing, the adapter only listens. Mode 2 with 0 seconds: only reading, until this connection ends. Mode 1 with 1 to 60 seconds: also writing, for this long. See [allowing to send](#allowing-to-send). |
 | `07` | Record all IDs. This also ends a filter that was only begun. |
 | `08`, mode (1 byte) | Begin a filter. Mode 0 records only the listed IDs, mode 1 records all except the listed IDs. |
@@ -187,7 +186,7 @@ stays until the next start.
 The answer to a successful version command continues with the firmware version (3 bytes),
 the version of the status format (1), the version of the frame format (1), how many
 frames fit in the memory (2), how many ranges fit in the filter (1) and the features (4):
-`81 00 02 01 00 01 C3 00 10 20 0F 00 00 00` is version 2.1.0, status format 1, frame format
+`81 00 02 02 00 01 C3 00 10 20 0F 00 00 00` is version 2.2.0, status format 1, frame format
 `C3`, 4096 frames, 32 ranges and the features 0 to 3.
 
 ### Allowing to send

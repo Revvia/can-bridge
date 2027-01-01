@@ -9,7 +9,7 @@ send the frame again.
 **Results so far, all from 2026-12-31 and with version 1:** tests 1, 2 and 13 passed. In test 13,
 one frame was received 65,512 times, until the USB CAN adapter was switched off. Tests 4 and 15
 passed in part: pairing and recording with Revvia worked on a laptop with Linux, but not every
-detail was checked. The others have not been done yet. With version 2.0, only pairing and the tests 17 and 19 to 21 were done, and with version 2.1 only [the program for USB](#over-usb).
+detail was checked. The others have not been done yet. With version 2.0, only pairing and the tests 17 and 19 to 21 were done, and with version 2.2 [the program for USB](#over-usb), replugging, writing and pairing.
 
 1. **[Install](building.md)** with only USB-C connected, with a normal, uncut cable. It says `Hash of data verified`, or "Installed" on Revvia's install page.
 2. **Unplug, put the AtomS3-Lite on the CAN base, connect USB-C again.** Leave the CAN terminal empty. The light pulses slowly in blue. Long red with short gaps means that the CAN hardware didn't start.

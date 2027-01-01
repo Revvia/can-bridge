@@ -101,7 +101,7 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 3. **Connect in Revvia:** "Bluetooth CAN Adapter" on the Capture page for recording, or
    "Bluetooth Adapter" for the settings. Choose "Revvia CAN Bridge".
 
-**Over USB instead,** from version 2.1: connect the USB-C port to the computer with a normal
+**Over USB instead,** from version 2.2: connect the USB-C port to the computer with a normal
 data cable. Nothing has to be paired. In Revvia, choose "USB CAN Adapter as serial port" on the Capture
 page, or "USB Adapter" for the settings. Other programs can [record as well](docs/recording.md#over-usb).
 Only one can use the adapter at a time: the phone or the computer, whichever came first.

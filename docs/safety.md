@@ -171,28 +171,27 @@ signals. For a new firmware, somebody has to hold the button on the side.
 
 ## Untested
 
-**Version 2.2 was only tested at a desk,** with [a program](bench-tests.md#over-usb) on Linux and a
-simulated controller, on 2027-01-01. It adds sending with programs for other CAN adapters, and
-corrects the USB driver. All 12 tests passed three times in a row. Each time, about 6,000 sent
-frames arrived in order at 20, 250 and 500 kbit/s, and USB kept working when the port closed 150
-times while the adapter sent. Nobody tried it yet with python-can, SavvyCAN or `slcand`, with
-other devices on the bus, with Revvia, with a phone or over Bluetooth, on Windows or macOS, or
-with a real controller. Three things were only tried in simulations: waking up after the computer
-slept, plugging USB in again while the adapter keeps its power, and USB requests that the adapter
-refuses. On a completely full bus with 8 bytes in each frame, USB passed on everything to a
+**Version 2.2 was tried with one real controller,** the one of a Metacycle, on 2027-01-01, with
+Revvia in Chrome on Linux over USB. Recording worked, also after USB was unplugged and plugged in
+again. So did changing the soft start level. Over Bluetooth, a new phone could be paired, and a
+laptop that was paired before this version was installed stayed paired.
+
+At a desk, [a program](bench-tests.md#over-usb) on Linux tested it the same day, with a simulated
+controller. All 12 tests passed three times in a row. Each time, about 6,000 sent frames arrived
+in order at 20, 250 and 500 kbit/s, and USB kept working when the port closed 150 times while the
+adapter sent. On a completely full bus with 8 bytes in each frame, USB passed on everything to a
 program for other CAN adapters, for 15 seconds at each bit rate: about 1,880 frames each second at
-250 kbit/s, 3,760 at 500 and 7,520 at 1,000. Shorter frames, of which more fit on the bus, and
-Revvia above 250 kbit/s weren't tried.
+250 kbit/s, 3,760 at 500 and 7,520 at 1,000.
 
-**Version 2.1, with the connection over USB, was only tested at a desk,** with
-[a program](bench-tests.md#over-usb) on Linux and a simulated controller, on 2027-01-01. Its 10
-tests passed, one with 37,440 frames in 20 seconds without a loss while 5,922 commands were
-answered. In 6 writes during which the port closed, the controller got everything. It wasn't
-tried on Windows or macOS, on a phone, or with a real controller, and this final build not
-with Revvia. What follows is about version 2.0.
+Nobody tried it yet with python-can, SavvyCAN or `slcand`, on Windows or macOS, over USB on a
+phone, or for sending to other devices than a CANable. Shorter frames, of which more fit on the
+bus, and Revvia above 250 kbit/s weren't tried either. Three things were only tried in
+simulations: waking up after the computer slept, plugging USB in again while the adapter keeps
+its power, and USB requests that the adapter refuses.
 
-**Version 2 was tried with one real controller so far,** the one of a Metacycle, on
-2026-12-31, with Revvia in Chrome on Linux. Every setting that can be read over CAN was the
+What follows is about version 2.0. Version 2.1 was never published.
+
+**Version 2.0 was tried with the same controller,** on 2026-12-31, with Revvia in Chrome on Linux. Every setting that can be read over CAN was the
 same as with the blue Votol adapter. Then it changed one setting, the soft start level, and
 changed it back. Reading after each write showed exactly that, and no other setting had
 changed. After writing, the controller restarted by itself, as the owner saw. Revvia sends
