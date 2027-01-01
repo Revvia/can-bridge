@@ -164,13 +164,14 @@ over USB can only listen, and the other way around.
 
 USB doesn't always say when a program is gone. After 5 seconds of silence, the adapter ends the
 connection and what it allowed. With a program for other CAN adapters (slcan), it only listens
-again when the program closes the port, or doesn't read for 5 seconds. When the port is opened
-again without an end before, it goes on as that program left it.
+again when the program closes the port.
 
 Once the adapter has started, no program can restart it over USB, by opening the port or with
 signals. For a new firmware, somebody has to hold the button on the side.
 
 ## Untested
+
+**Sending with programs for other CAN adapters (version 2.2) was only tried with simulations.**
 
 **Version 2.1, with the connection over USB, was only tested at a desk,** with
 [a program](bench-tests.md#over-usb) on Linux and a simulated controller, on 2027-01-01. Its 10

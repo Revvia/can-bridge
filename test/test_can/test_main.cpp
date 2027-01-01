@@ -321,13 +321,26 @@ void any_frame_goes_on_after_a_bus_off() {
     f.run(10000);
     TEST_ASSERT_EQUAL(1, f.can.stats().busOffCount);
     TEST_ASSERT_EQUAL(0, f.can.stats().sent);
-    f.run(2 * kSecond);
-    TEST_ASSERT_TRUE(f.can.stats().normalMode);
-    hardware.confirms = true;
     hardware.sent.clear();
+    // It would go out after the pause.
+    TEST_ASSERT_FALSE(f.can.send(CanFrame()));
+    hardware.confirms = true;
+    f.run(2 * kSecond);
+    TEST_ASSERT_EQUAL(0, hardware.sent.size());
+    TEST_ASSERT_TRUE(f.can.stats().normalMode);
     TEST_ASSERT_TRUE(f.can.send(CanFrame()));
     f.run(10000);
     TEST_ASSERT_EQUAL(1, hardware.sent.size());
+}
+
+void opens_at_every_bit_rate() {
+    for (const int kbit : {10, 20, 50, 83, 100, 125, 250, 500, 1000}) {
+        Fixture f;
+        TEST_ASSERT_TRUE(f.can.setBitrate(kbit));
+        f.run(50000);
+        TEST_ASSERT_EQUAL(kbit, hardware.kbit);
+        TEST_ASSERT_EQUAL(kbit, f.can.stats().bitrateKbit);
+    }
 }
 
 // The frames before a new bit rate belong to the old one, and the ones after it don't.
@@ -771,6 +784,7 @@ int main() {
     RUN_TEST(sends_any_frame_when_that_is_allowed);
     RUN_TEST(records_only_what_was_sent);
     RUN_TEST(any_frame_goes_on_after_a_bus_off);
+    RUN_TEST(opens_at_every_bit_rate);
     RUN_TEST(a_new_rate_drops_what_waits);
     RUN_TEST(sending_ends_at_once);
     RUN_TEST(bus_off_ends_sending);

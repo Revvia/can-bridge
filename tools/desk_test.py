@@ -6,8 +6,9 @@ usage: tools/desk_test.py
 Needs Linux, the adapter with version 2.2 or later, and a CANable 2 with its serial
 (slcan) firmware. Connect both to this computer, and only their H and L with each other.
 NEVER USE THIS ON A VEHICLE: it fills the bus, and writes settings. It plays the
-controller itself. It listens first and stops when anything is there, and only writes
-after the adapter read the settings that it made up for this run.
+controller itself. It listens first and stops when anything is there. It only writes after
+the adapter read the settings that it made up for this run, and only sends other frames
+after the adapter heard one that it made up.
 
 No phone may be connected, and nothing else may use the two: not Revvia, and not
 pretend_controller.py.
@@ -418,46 +419,99 @@ def test_other_program(canable):
     return f"{len(frames)} frames in 5 s, and sending is refused"
 
 
+def frame_lines(lines):
+    """Only the frames, written like the adapter does"""
+    return [x[:1] + x[1:].upper() for x in lines if x.startswith((b"t", b"T", b"r", b"R"))]
+
+
 def heard_by(canable, adapter, seconds, count):
     """The lines of the frames that the CANable got, up to this many and what comes then"""
-    lines = []
+    found = []
     end = time.monotonic() + seconds
 
     while time.monotonic() < end:
-        # Otherwise the adapter stops when nobody reads.
         adapter.wait(0.002)
+        found += frame_lines(canable.lines(0))
 
-        if select.select([canable.file], [], [], 0)[0]:
-            *new, canable.text = (canable.text + os.read(canable.file, 4096)).split(b"\r")
-            lines += [x[:1] + x[1:].upper() for x in new if x and x[:1] in b"tTrR"]
+        if len(found) >= count:
+            end = min(end, time.monotonic() + 0.2)
 
-            if len(lines) >= count:
-                end = min(end, time.monotonic() + 0.2)
+    return found
 
-    return lines
+
+def expect_same_bus(canable, adapter, bitrate):
+    """Only listens, until it heard what only the CANable can have sent."""
+    data = os.urandom(8)
+    canable.open(bitrate)
+    adapter.write(f"\rC\rM0\r{bitrate}\rZ0\rL\r".encode())
+    adapter.wait(0.3)
+    adapter.reset()
+    # Nobody confirms it, so it is repeated.
+    canable.send(0x7EF, data)
+    adapter.wait(0.3)
+    frames = set(frame_lines(adapter.others))
+
+    if frames != {b"t7EF8" + data.hex().upper().encode()}:
+        raise Unsafe("the adapter doesn't hear the CANable, or not only that")
+
+    # Ends the repeating
+    canable.close()
+    canable.open(bitrate)
+    canable.lines(0.1)
+
+
+def send_only(canable, adapter, seconds):
+    """A program that never reads, while others send too. Returns how many it sent."""
+    count = 0
+    heard = []
+    end = time.monotonic() + seconds
+
+    while time.monotonic() < end:
+        adapter.write(b"t055402%06X\r" % count)
+        canable.send(0x066, bytes(8))
+        count += 1
+        heard += frame_lines(canable.lines(0))
+        time.sleep(0.004)
+
+    end = time.monotonic() + 1
+
+    while time.monotonic() < end:
+        heard += frame_lines(canable.lines(0.05))
+
+    expected = [b"t055402%06X" % i for i in range(count)]
+    expect(
+        heard == expected,
+        f"{len(heard)} of {count} arrived from a program that never reads",
+    )
+
+    return count
 
 
 def test_sending(canable):
     """Programs for other adapters can send any frame, and confirm those of others."""
     odd = [b"t0000", b"t7FF80123456789ABCDEF", b"T1FFFFFFF2AB01", b"T000001230", b"r1232"]
-    # More than the driver holds, without waiting for answers
-    many = [b"t%03X4%08X" % (i, i * 0x01010101) for i in range(250)]
-    canable.open()
+    # More than can wait, without looking at the answers
+    many = [b"t%03X4%08X" % (i, i * 0x01010101) for i in range(1000)]
 
     with Adapter(adapter_path()) as adapter:
-        adapter.write(b"\rC\rM0\rS5\rZ0\rO\r")
-        adapter.wait(0.3)
-        adapter.reset()
-        adapter.write(b"F\r")
-        heard_by(canable, adapter, 0.2, 1)
+        for bitrate in ("S6", "S5"):
+            expect_same_bus(canable, adapter, bitrate)
+            adapter.write(b"C\rO\r")
+            adapter.wait(0.3)
+            adapter.reset()
 
-        for frames in (odd, many):
-            adapter.write(b"\r".join(frames) + b"\r")
-            heard = heard_by(canable, adapter, 3, len(frames))
-            expect(heard == frames, f"{len(heard)} of {len(frames)}, or others, arrived")
+            for frames in (odd, many):
+                adapter.write(b"\r".join(frames) + b"\r")
+                heard = heard_by(canable, adapter, 5, len(frames))
+                expect(heard == frames, f"{len(heard)} of {len(frames)}, or others, arrived")
 
-        answers = [x for x in adapter.others if x in (b"z", b"Z")]
-        expect(len(answers) == len(odd) + len(many), f"{len(answers)} answers")
+            answers = [x for x in adapter.others if x in (b"z", b"Z")]
+            expect(len(answers) == len(odd) + len(many), f"{len(answers)} answers")
+
+        # SavvyCAN's way for 29 bits
+        adapter.write(b"T8000012310A\r")
+        heard = heard_by(canable, adapter, 1, 1)
+        expect(heard == [b"T0000012310A"], f"SavvyCAN's frame became {heard}")
 
         # Nobody else is there to confirm it. Without that, it would be repeated.
         adapter.reset()
@@ -466,12 +520,30 @@ def test_sending(canable):
         got = [x for x in adapter.others if x.startswith(b"t")]
         expect(got == [b"t32120102"], f"it got {got[:3]}, {len(got)} in all")
 
-        # A program may end right after its last frames.
-        adapter.write(b"\r".join(many[:20]) + b"\rC\r")
-        heard = heard_by(canable, adapter, 1, 20)
-        expect(heard == many[:20], f"only {len(heard)} of the last 20 arrived")
+        # A bit rate that it doesn't have. It must not take part at another one.
+        adapter.write(b"C\rS7\rO\r")
+        adapter.wait(0.3)
+        adapter.reset()
+        adapter.write(b"t1230\r")
+        expect(not heard_by(canable, adapter, 0.3, 1), "it sent at a refused bit rate")
+        adapter.write(b"C\rS5\rO\r")
+        adapter.wait(0.3)
 
-    return f"{len(odd) + len(many) + 20} frames arrived in order, and it confirms others"
+        # Longer than the memory for what it doesn't read
+        sent = send_only(canable, adapter, 15)
+        adapter.wait(0.5)
+        # A script may end right after its last frames.
+        adapter.write(b"\r".join(many[:20]) + b"\rC\r")
+
+    end = time.monotonic() + 1
+    heard = []
+
+    while time.monotonic() < end:
+        heard += frame_lines(canable.lines(0.05))
+
+    expect(heard == many[:20], f"only {len(heard)} of the last 20 arrived")
+
+    return f"{2 * (len(odd) + len(many)) + sent + 21} frames arrived in order"
 
 
 def test_odd_input(_):
@@ -510,7 +582,7 @@ def test_odd_input(_):
 
     with Adapter(adapter_path()) as adapter:
         # As it was before
-        adapter.write(b"\rC\rS5\rZ0\r")
+        adapter.write(b"\rC\rM0\rS5\rZ0\r")
         adapter.connect()
         adapter.must(b"\x02\xfa\x00")
         # The answer shows that it still works.

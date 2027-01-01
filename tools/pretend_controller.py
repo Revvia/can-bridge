@@ -203,7 +203,7 @@ class Canable:
 
             data = data[os.write(self.file, data) :]
 
-    def open(self):
+    def open(self, bitrate="S5"):
         # The first line ends whatever another program left there. What comes before the
         # version is from before, too.
         self.write("?" * 160 + "\rC\rV\r")
@@ -215,7 +215,7 @@ class Canable:
 
             text += os.read(self.file, 4096)
 
-        self.write("S5\rA1\rO\r")
+        self.write(f"{bitrate}\rA1\rO\r")
 
     def close(self):
         self.write("C\r")
@@ -223,14 +223,18 @@ class Canable:
     def send(self, frame_id, data):
         self.write(f"t{frame_id:03x}{len(data)}{data.hex()}\r")
 
-    def read(self, seconds):
-        """Returns the frames, as ID and data. 29-bit IDs are None."""
+    def lines(self, seconds):
+        """Returns what arrived, without waiting for more."""
         if not select.select([self.file], [], [], seconds)[0]:
             return []
 
         *lines, self.text = (self.text + os.read(self.file, 4096)).split(b"\r")
 
-        return [frame for frame in map(parse, lines) if frame]
+        return lines
+
+    def read(self, seconds):
+        """Returns the frames, as ID and data. 29-bit IDs are None."""
+        return [frame for frame in map(parse, self.lines(seconds)) if frame]
 
 
 def parse(line):

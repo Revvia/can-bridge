@@ -25,7 +25,7 @@ struct SlcanCommand {
     };
 
     Kind kind = Kind::Unknown;
-    uint16_t bitrateKbit = 0;  // SetBitrate
+    uint16_t bitrateKbit = 0;  // SetBitrate, 0 when this has no such bit rate
     bool on = false;           // Timestamps, SetSilent
     CanFrame frame;            // Send
 };

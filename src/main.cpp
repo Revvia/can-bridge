@@ -35,6 +35,11 @@ constexpr int kPacketsPerLoop = 3;
 constexpr int kUsbBytesPerLoop = 1024;
 // When nobody took a frame for so long, the other program on USB is probably gone.
 constexpr uint64_t kSlcanPatienceUs = 5000000;
+// How long a program may be slowed down when no frame goes out. The USB library throws bytes
+// away after 10 ms, which could turn two frames into another one.
+constexpr uint64_t kSendPatienceUs = 5000;
+// What a program wrote before it closed the port can arrive this much later.
+constexpr uint64_t kLastInputUs = 50000;
 
 using Press = Button::Press;
 
@@ -73,6 +78,12 @@ struct {
     // Only listening, and whether the next Open is for that
     bool silent = false;
     bool opensSilent = false;
+    // The bit rate isn't the one that it asked for: it was refused, or a client changed it.
+    // Most programs don't notice that.
+    bool wrongBitrate = false;
+    // Whether a program has the port open, or something that it wrote can still arrive
+    bool isThere = false;
+    uint64_t thereUntilUs = 0;
     bool withTime = false;
     FrameCursor cursor{ring};
     // When there was room for a frame
@@ -83,6 +94,9 @@ struct {
     LossReport busErrors;
     // Frames that it wanted to send while too many waited, since it asked with F
     bool sendFull = false;
+    // The number of sent frames, and when it changed
+    uint32_t sent = 0;
+    uint64_t sentAtUs = 0;
 
     // Begins with the next frame, and without losses. Call it with the lock.
     void skip() {
@@ -113,11 +127,10 @@ CommandResult setPermission(const Command &command) {
         return CommandResult::Ok;
     }
 
-    // The controller only knows one bit rate. Once the bus is open for sending, its rate
-    // is right. CanBus checks it again by itself.
+    // The controller only knows one bit rate. CanBus checks it again by itself.
     const CanStats stats = can.stats();
     const bool rateProven = stats.bitrateKbit == ControllerTalk::kBitrateKbit &&
-                            (stats.rateProven || stats.normalMode);
+                            stats.rateProven;
     const CommandResult result =
         command.permission == Permission::Read
             ? gate.allowReading(client, rateProven)
@@ -161,6 +174,7 @@ CommandResult execute(const Command &command) {
                 return CommandResult::Busy;
             }
 
+            slcan.wrongBitrate = true;
             const bool accepted = command.bitrateKbit == 0
                                       ? can.detectBitrate()
                                       : can.setBitrate(command.bitrateKbit);
@@ -247,10 +261,12 @@ bool isSlcanRead(uint64_t nowUs) {
     return slcan.open && serial.connected() && nowUs - slcan.roomAtUs < kSlcanPatienceUs;
 }
 
-// Whether it may send, when no client is there
-bool slcanNeedsBus() { return !slcan.silent && isSlcanRead(now()); }
+// Also when it doesn't read: some programs only send.
+bool slcanWantsToSend() {
+    return slcan.open && !slcan.silent && !slcan.wrongBitrate && slcan.isThere;
+}
 
-bool slcanUsesBus() { return client == 0 && slcanNeedsBus(); }
+bool slcanMaySend() { return client == 0 && slcanWantsToSend(); }
 
 // Whoever came first uses the adapter until the connection ends. Nothing that one client
 // began goes on with the next one. Returns true when somebody came or left.
@@ -269,7 +285,7 @@ bool noticeClients() {
         return changed;
     }
 
-    const bool taken = slcanNeedsBus();
+    const bool taken = slcanWantsToSend();
     changed = changed || taken != wasTaken;
     wasTaken = taken;
 
@@ -380,13 +396,14 @@ uint8_t slcanFlags(const CanStats &stats) {
     slcan.lostInDriver.reported(stats.lost);
     slcan.busErrors.reported(stats.busErrors);
 
-    return (sendFull ? kSlcanSendFull : 0) | (lost ? kSlcanLost : 0) | (errors ? kSlcanBusError : 0);
+    return (sendFull ? kSlcanSendFull : 0) | (lost ? kSlcanLost : 0) |
+           (errors ? kSlcanBusError : 0);
 }
 
 // Call this after every change of slcan.
 void applySlcan() {
     noticeClients();
-    can.allowAnyFrame(slcanUsesBus());
+    can.allowAnyFrame(slcanMaySend());
 }
 
 void closeSlcan() {
@@ -415,7 +432,7 @@ void openSlcan(bool silent, const CanStats &stats) {
 }
 
 bool sendSlcan(const CanFrame &frame) {
-    if (!slcanUsesBus()) {
+    if (!slcanMaySend()) {
         return false;
     }
 
@@ -429,11 +446,30 @@ bool sendSlcan(const CanFrame &frame) {
 
 // Whoever uses the adapter already has its bit rate.
 bool setSlcanBitrate(uint16_t kbit, const CanStats &stats) {
-    if (kbit == stats.bitrateKbit && !stats.detecting && !stats.changing) {
-        return true;
+    const bool isSame = kbit == stats.bitrateKbit && !stats.detecting && !stats.changing;
+    const bool done = isSame || (kbit != 0 && client == 0 && can.setBitrate(kbit));
+    slcan.wrongBitrate = !done;
+    applySlcan();
+
+    return done;
+}
+
+// Whether the next line should wait on USB, so that a program that sends faster than the bus
+// is slowed down instead of losing frames.
+bool mustSlcanWait(uint64_t nowUs) {
+    if (!slcanMaySend() || can.hasRoomToSend()) {
+        slcan.sentAtUs = nowUs;
+        return false;
     }
 
-    return client == 0 && can.setBitrate(kbit);
+    const uint32_t sent = can.stats().sent;
+
+    if (sent != slcan.sent) {
+        slcan.sent = sent;
+        slcan.sentAtUs = nowUs;
+    }
+
+    return nowUs - slcan.sentAtUs < kSendPatienceUs;
 }
 
 // Writes what the answer has before its end. Returns false when it isn't done.
@@ -446,8 +482,14 @@ bool executeSlcan(const SlcanCommand &command, char (&answer)[8]) {
         case Kind::Unknown:
             return false;
         case Kind::SetBitrate:
-            return !slcan.open && setSlcanBitrate(command.bitrateKbit, stats);
+            return setSlcanBitrate(command.bitrateKbit, stats);
         case Kind::Open:
+            // It would disturb the bus. Only listening is fine.
+            if (slcan.wrongBitrate && !slcan.opensSilent) {
+                closeSlcan();
+                return false;
+            }
+
             openSlcan(slcan.opensSilent, stats);
             return true;
         case Kind::Listen:
@@ -493,8 +535,21 @@ bool hasRoomForLine() {
 
 void handleUsb(uint64_t nowUs) {
     usbPort.budget = kUsbBytesPerLoop;
+    bool isWaiting = false;
 
-    while (const char *line = usb.takeLine(nowUs)) {
+    if (serial.connected()) {
+        slcan.isThere = true;
+        slcan.thereUntilUs = nowUs + kLastInputUs;
+    }
+
+    while (!(isWaiting = mustSlcanWait(nowUs))) {
+        const char *line = usb.takeLine(nowUs);
+
+        if (line == nullptr) {
+            break;
+        }
+
+        slcan.thereUntilUs = nowUs + kLastInputUs;
         const SlcanCommand command = parseSlcan(line);
 
         // A frame is no sign of another program: it has to open the bus first.
@@ -519,6 +574,15 @@ void handleUsb(uint64_t nowUs) {
 
     if (slcan.open && usb.client() != 0) {
         closeSlcan();
+    }
+
+    // The program is gone. The next one that opens the port may want to send at another bit
+    // rate, or nothing at all, so it has to say that first.
+    if (!isWaiting && nowUs >= slcan.thereUntilUs) {
+        slcan.isThere = false;
+        slcan.silent = true;
+        slcan.opensSilent = false;
+        slcan.wrongBitrate = false;
     }
 }
 
@@ -629,7 +693,7 @@ void publishStatus(const CanStats &stats, uint64_t nowUs) {
     for (ClientLink *link : links) {
         status.mtuTooSmall =
             link->client() != 0 && link->packetSize() < FrameStream::kMinPacketSize;
-        status.inUse = slcanUsesBus() || (client != 0 && link != active);
+        status.inUse = slcanMaySend() || (client != 0 && link != active);
         uint8_t out[kStatusSize];
         encodeStatus(status, out);
         link->publishStatus(out);
@@ -693,7 +757,7 @@ void loop() {
     }
 
     // Also changes when a phone comes or goes, or when the other program stops reading.
-    can.allowAnyFrame(slcanUsesBus());
+    can.allowAnyFrame(slcanMaySend());
     sendControllerAnswer();
     const CanStats stats = can.stats();
 

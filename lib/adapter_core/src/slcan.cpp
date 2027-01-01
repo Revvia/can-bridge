@@ -38,10 +38,13 @@ bool parseFrame(const char *line, CanFrame &frame) {
     uint32_t dlc;
 
     // readHex() stops at the end of the line.
-    if (!readHex(line + 1, idDigits, frame.id) || !readHex(length, 1, dlc) ||
-        frame.id > (frame.extended ? 0x1FFFFFFFu : 0x7FFu) || dlc > 8) {
+    if (!readHex(line + 1, idDigits, frame.id) || !readHex(length, 1, dlc) || dlc > 8 ||
+        (!frame.extended && frame.id > 0x7FF)) {
         return false;
     }
+
+    // SavvyCAN sets the highest bit for every ID of this size.
+    frame.id &= 0x1FFFFFFF;
 
     frame.dlc = static_cast<uint8_t>(dlc);
     const char *data = length + 1;
@@ -112,9 +115,13 @@ SlcanCommand parseSlcan(const char *line) {
             // Without '7': some programs mean 750 kbit/s with it, and others 800.
             case '8':
                 command.bitrateKbit = 1000;
+                break;
+            // 83.3
+            case '9':
+                command.bitrateKbit = 83;
         }
 
-        command.kind = command.bitrateKbit > 0 ? Kind::SetBitrate : Kind::Unknown;
+        command.kind = Kind::SetBitrate;
     } else if (length == 2 && (line[0] == 'Z' || line[0] == 'M') &&
                (line[1] == '0' || line[1] == '1')) {
         command.kind = line[0] == 'Z' ? Kind::Timestamps : Kind::SetSilent;
@@ -122,6 +129,11 @@ SlcanCommand parseSlcan(const char *line) {
     } else if (length > 2 && strchr("tTrR", line[0]) != nullptr &&
                parseFrame(line, command.frame)) {
         command.kind = Kind::Send;
+    }
+
+    // A bit rate in any other form, such as "s" with the values of registers
+    if (command.kind == Kind::Unknown && (line[0] == 'S' || line[0] == 's')) {
+        command.kind = Kind::SetBitrate;
     }
 
     return command;

@@ -14,7 +14,7 @@ namespace {
 
 constexpr uint32_t kReceiveQueue = 128;
 constexpr uint64_t kRetryUs = 1000000;
-// For the last frames of a program that ends right after them
+// For the last frames of a program that ends right after them. Begins again with each one.
 constexpr uint64_t kLastFramesUs = 100000;
 constexpr uint32_t kErrorPassive = 128;
 
@@ -28,6 +28,13 @@ twai_timing_config_t timingFor(uint16_t kbit) {
             return TWAI_TIMING_CONFIG_20KBITS();
         case 50:
             return TWAI_TIMING_CONFIG_50KBITS();
+        case 83: {
+            // 83.3 kbit/s, with the sample point of the others
+            twai_timing_config_t timing = TWAI_TIMING_CONFIG_250KBITS();
+            timing.brp *= 3;
+
+            return timing;
+        }
         case 100:
             return TWAI_TIMING_CONFIG_100KBITS();
         case 125:
@@ -190,7 +197,17 @@ void CanBus::allowAnyFrame(bool allowed) {
 bool CanBus::send(const CanFrame &frame) {
     std::lock_guard<std::mutex> guard(mutex_);
 
-    return anyFrameAllowed_ && xQueueSend(outbox_, &frame, 0) == pdTRUE;
+    // It would go out much later, when nobody expects it anymore.
+    const bool isPaused =
+        stats_.state == BusState::BusOff || (stats_.detecting && !stats_.changing);
+
+    return anyFrameAllowed_ && !isPaused && xQueueSend(outbox_, &frame, 0) == pdTRUE;
+}
+
+bool CanBus::hasRoomToSend() {
+    std::lock_guard<std::mutex> guard(mutex_);
+
+    return uxQueueMessagesWaiting(outbox_) < kOutbox;
 }
 
 void CanBus::run(void *self) {
@@ -217,8 +234,6 @@ CanBus::Mode CanBus::wantedMode(uint64_t nowUs) {
         return Mode::AnyFrame;
     }
 
-    // Too late for these
-    xQueueReset(outbox_);
     const bool mayTalk = sendingAllowed_ && bitrateKbit_ == ControllerTalk::kBitrateKbit &&
                          (mode_ == Mode::Controller || proof_.valid(nowUs));
 
@@ -234,6 +249,15 @@ void CanBus::step() {
 
     const bool changed = handleRequests(nowUs);
     const Mode wanted = wantedMode(nowUs);
+
+    if (wanted != Mode::AnyFrame) {
+        std::lock_guard<std::mutex> guard(mutex_);
+
+        // Too late for these
+        if (!anyFrameAllowed_) {
+            xQueueReset(outbox_);
+        }
+    }
 
     if (open_ && mode_ != wanted) {
         close(BusState::Closed);
@@ -379,9 +403,17 @@ void CanBus::countSent() {
     }
 
     while (countInDriver_ > info.msgs_to_tx) {
-        record(inDriver_[firstInDriver_], true);
+        const CanFrame &frame = inDriver_[firstInDriver_];
+        record(frame, true);
+        // For the controller, that is the same as from any other adapter.
+        talk_.received(frame, now());
         firstInDriver_ = (firstInDriver_ + 1) % kDriverQueue;
         countInDriver_ -= 1;
+        std::lock_guard<std::mutex> guard(mutex_);
+
+        if (!anyFrameAllowed_) {
+            anyFrameUntilUs_ = now() + kLastFramesUs;
+        }
     }
 }
 
@@ -457,7 +489,8 @@ void CanBus::checkDriver(uint64_t nowUs) {
     {
         std::lock_guard<std::mutex> guard(mutex_);
         stats_.rateProven =
-            mode_ == Mode::Silent && !detector_.active() && proof_.valid(nowUs);
+            mode_ == Mode::Controller ||
+            (mode_ == Mode::Silent && !detector_.active() && proof_.valid(nowUs));
     }
 
     if (info.state == TWAI_STATE_BUS_OFF) {

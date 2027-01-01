@@ -253,6 +253,8 @@ void knows_the_slcan_commands() {
     } known[] = {
         {"S4", Kind::SetBitrate, 125}, {"S5", Kind::SetBitrate, 250},
         {"S6", Kind::SetBitrate, 500}, {"S8", Kind::SetBitrate, 1000},
+        {"S9", Kind::SetBitrate, 83},  {"S7", Kind::SetBitrate, 0},
+        {"S55", Kind::SetBitrate, 0},  {"sC03A", Kind::SetBitrate, 0},
         {"S0", Kind::SetBitrate, 10},  {"S1", Kind::SetBitrate, 20},
         {"S2", Kind::SetBitrate, 50},  {"S3", Kind::SetBitrate, 100},
         {"O", Kind::Open, 0},          {"L", Kind::Listen, 0},
@@ -274,7 +276,7 @@ void knows_the_slcan_commands() {
     TEST_ASSERT_FALSE(parseSlcan("M0").on);
 
     for (const char *line :
-         {"", "S", "S7", "S9", "S55", "s00", "M00000000", "M2", "OS", "o", "Z2", "AT"}) {
+         {"", "M00000000", "M2", "OS", "o", "Z2", "AT"}) {
         TEST_ASSERT_TRUE_MESSAGE(parseSlcan(line).kind == Kind::Unknown, line);
     }
 }
@@ -291,13 +293,17 @@ void reads_slcan_frames() {
                                  std::string(out, formatSlcan(command.frame, false, out)).c_str());
     }
 
+    // SavvyCAN's way for 29 bits
+    const CanFrame marked = parseSlcan("T800001230").frame;
+    TEST_ASSERT_TRUE(marked.extended);
+    TEST_ASSERT_EQUAL_HEX32(0x123, marked.id);
     TEST_ASSERT_EQUAL_HEX8(0xab, parseSlcan("t1231aB").frame.data[0]);
 
     // Too short, too long, no digit, or a value that CAN doesn't have
     for (const char *line :
          {"t", "t1", "t123", "t12", "t8000", "tFFF0", "t1239112233445566778899", "t12381122",
           "t123111223344", "t12311", "t1231122", "t12g0", "t123x", "t1231g1", "t123 0", "T1230",
-          "T200000000", "TFFFFFFFF0", "r12311", "r1239", "R1230", "T0000012", "t-120"}) {
+          "r12311", "r1239", "R1230", "T0000012", "t-120"}) {
         TEST_ASSERT_TRUE_MESSAGE(parseSlcan(line).kind == SlcanCommand::Kind::Unknown, line);
     }
 }

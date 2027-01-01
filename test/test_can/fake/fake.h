@@ -206,6 +206,8 @@ inline uint32_t twai_ll_get_and_clear_intrs(twai_dev_t *) { return 0; }
 
 struct twai_timing_config_t {
     int kbit;
+    // Dividing the clock by more makes it slower.
+    int brp = 1;
 };
 #define TWAI_TIMING_CONFIG_10KBITS() {10}
 #define TWAI_TIMING_CONFIG_20KBITS() {20}
@@ -250,7 +252,7 @@ inline esp_err_t twai_driver_install(const twai_general_config_t *general,
     hardware.installs += 1;
     hardware.outputPin = general->tx;
     hardware.mode = general->mode;
-    hardware.kbit = timing->kbit;
+    hardware.kbit = timing->kbit / timing->brp;
     hardware.errors = 0;
     hardware.missed = 0;
     hardware.overrun = 0;

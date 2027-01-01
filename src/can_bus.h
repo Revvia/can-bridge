@@ -39,7 +39,8 @@ struct CanStats {
     uint32_t leftOut = 0;
     FilterMode filterMode = FilterMode::Everything;
     uint8_t filterSize = 0;
-    // Enough frames without an error just now. Needed for sending.
+    // Enough frames without an error just now, or before it was opened for the controller.
+    // Needed for that.
     bool rateProven = false;
 };
 
@@ -94,6 +95,7 @@ public:
     void allowAnyFrame(bool allowed);
     // Returns false when that isn't allowed, or when too many frames wait.
     bool send(const CanFrame &frame);
+    bool hasRoomToSend();
 
     // What the task does again and again. Public for the tests.
     void step();

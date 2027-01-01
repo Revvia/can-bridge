@@ -93,32 +93,36 @@ status, with bit `80` set, and every command of it gets result 17.
 ### With other CAN programs (slcan)
 
 Programs for serial CAN adapters, such as `slcand`, python-can and SavvyCAN, can record and
-send any frame over USB. Only python-can was tried, with a simulated adapter. They use the text commands of the
+send any frame over USB. Sending needs version 2.2: with 2.1, `O` only listens. Only
+python-can was tried, with a simulated adapter. They use the text commands of the
 LAWICEL CANUSB:
 
 | Command | |
 | --- | --- |
-| `S0` to `S6`, `S8` | 10, 20, 50, 100, 125, 250, 500 or 1000 kbit/s. Not while a phone uses another one. |
+| `S0` to `S6`, `S8`, `S9` | 10, 20, 50, 100, 125, 250, 500, 1000 or 83.3 kbit/s. Not while a phone uses another one. `S7` is refused: it means 750 in some programs and 800 in others. |
 | `O` | Open. The adapter then confirms the frames of others, and you can send. |
 | `L` | Open and **only listen** |
-| `M0`, `M1` | While closed: whether the next `O` is normal, or only listens like `L` |
-| `t1232AABB`, `T000001232AABB` | Send a frame with an 11-bit or 29-bit ID: the ID, the length, the data |
+| `M0`, `M1` | While closed: whether `O` is normal, or only listens like `L`, until the port closes |
+| `t1232AABB`, `T000001232AABB` | Send a frame with an 11-bit or 29-bit ID: the ID, the length, the data. No CAN FD. |
 | `r1232`, `R000001232` | The same for a remote frame, without data |
-| `C` | Close. What was sent just before still gets 0.1 seconds to go out. |
+| `C` | Close. What was sent just before still goes out, until 0.1 seconds pass without a frame. |
 | `Z0`, `Z1` | Without or with times in the frames |
 | `F` | Problems since the last time, or since it was opened: `02` too many frames waited to be sent, `08` frames were lost, `80` bus errors |
 | `V`, `N` | Version and serial number. Every adapter has the same number. |
 
-Ignore everything that comes before the answer to `O`. It can be left from a program that
-ended without `C`. A filter of a phone that is connected also counts here.
+When a program closes the port without `C`, the adapter goes on listening, but sends nothing
+until the next `O`. So ignore everything that comes before the answer to `O`.
+A filter of a phone that is connected also counts here.
 
 The answer to a frame is `z`, or `Z` for a 29-bit ID. It means that the frame waits to be sent,
-not that it was. Your own frames don't come back. 288 can wait, and when nobody on the bus
-confirms them, they stay there until you close. After too many errors (bus-off), what waits is
-lost, and sending works again after a second.
+not that it was. Your own frames don't come back. 288 can wait. Then the adapter takes the next
+ones as fast as the bus does, and refuses them when nothing goes out. When nobody on the bus
+confirms your frames, they stay there until you close. After too many errors (bus-off), what
+waits is lost, and frames are refused for a second.
 
 With `O`, nothing checks the bit rate: **a wrong one disturbs the bus.** Only listen when you
-aren't sure.
+aren't sure. After a bit rate that the adapter doesn't have, or that a phone changed, `O` is
+refused until the next `S`.
 
 Everything else gets the error byte `07` and does nothing. So does a frame while it only
 listens, or while too many wait.

@@ -55,10 +55,11 @@ Or with [python-can](https://python-can.readthedocs.io/):
 python3 -m can.logger -i slcan -c /dev/ttyACM0 -b 250000 --listen-only -f recording.log
 ```
 
-`--listen-only` needs python-can 4.7 or later. Older ones always take part in the bus.
+Before python-can 4.7, write `--listen-only=True`. Version 4.6 ignores it. SavvyCAN can't only
+listen: its setting for that only stops its own sending.
 
-**To also send,** use `-o` in place of `-l`, or leave out `--listen-only`. Check the bit rate
-first.
+**To also send,** which needs version 2.2 of the adapter, use `-o` in place of `-l`, or leave out
+`--listen-only`. Check the bit rate first.
 
 If the last program crashed, the recording can begin with a frame or two from before. To avoid
 that, unplug the adapter and plug it in again first.
