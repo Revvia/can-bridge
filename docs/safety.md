@@ -220,7 +220,7 @@ doesn't acknowledge frames either. The rest was only tested on a computer:
 - Everything else on the device: the other LED signals, forgetting the phones with the
   button, watchdog, memory use, running for more than 10 minutes
 - Pairing with nRF Connect, and with Chrome on Android, Windows and macOS. Also that it is
-  really refused outside the pairing time. A known laptop reconnected, but no phone was tried.
+  really refused outside the pairing time. A known laptop reconnected. With a known phone, that was not tried.
 - That Bluetooth connections only get the numbers 0 and 1. The library has room for no
   others. USB shows the number while no program uses it: `# Bluetooth connection 0`.
 - That another phone can connect again after every kind of lost connection, and after
