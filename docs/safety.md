@@ -185,9 +185,10 @@ program for other CAN adapters, for 15 seconds at each bit rate: about 1,880 fra
 
 Nobody tried it yet with python-can, SavvyCAN or `slcand`, on Windows or macOS, over USB on a
 phone, or for sending to other devices than a CANable. Shorter frames, of which more fit on the
-bus, and Revvia above 250 kbit/s weren't tried either. Linux put USB to
-sleep once while no program used it, and then the adapter answered without a restart. Three things were only tried in simulations: sleeping during a recording, plugging USB
-in again while the adapter keeps its power, and USB requests that the adapter refuses.
+bus, and Revvia above 250 kbit/s weren't tried either. Linux put USB to sleep once while no
+program used it, and then the adapter answered without a restart. Three things were only tried
+in simulations: sleeping during a recording, plugging USB in again while the adapter keeps its
+power, and USB requests that the adapter refuses.
 
 What follows is about version 2.0. Version 2.1 was never published.
 
