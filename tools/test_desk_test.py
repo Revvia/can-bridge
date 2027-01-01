@@ -38,7 +38,6 @@ class MessageTest(unittest.TestCase):
         with self.assertRaises(desk.Failed):
             desk.frames_in(head + frames + b"\0")
 
-
     def test_reads_the_status(self):
         data = bytearray(44)
 
@@ -71,6 +70,25 @@ class FakeCanable:
 
     def send(self, *_):
         pass
+
+
+class SilentBusTest(unittest.TestCase):
+    def check(self, *received):
+        adapter = mock.MagicMock()
+        adapter.__enter__.return_value = adapter
+        adapter.status.side_effect = [mock.Mock(received=x) for x in received]
+
+        with (
+            mock.patch.object(desk, "Adapter", return_value=adapter),
+            mock.patch.object(desk, "adapter_path"),
+        ):
+            desk.expect_silent_bus()
+
+    def test_stops_when_the_adapter_hears_something(self):
+        self.check(7, 7)
+
+        with self.assertRaises(desk.Unsafe):
+            self.check(7, 8)
 
 
 class VehicleTest(unittest.TestCase):

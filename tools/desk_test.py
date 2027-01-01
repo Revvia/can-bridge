@@ -396,9 +396,10 @@ class Bench:
         self.controller.stored = self.controller.shown = bytes(settings)
         self.player = Player(canable, self.controller)
         self.adapter = None
-        self.open()
 
     def __enter__(self):
+        self.open()
+
         return self
 
     def __exit__(self, *_):
@@ -406,7 +407,12 @@ class Bench:
 
     def open(self):
         self.adapter = Adapter(adapter_path(), self.player.step)
-        self.adapter.connect()
+
+        try:
+            self.adapter.connect()
+        except Exception:
+            self.adapter.close()
+            raise
 
     def play(self, seconds):
         end = time.monotonic() + seconds
@@ -574,8 +580,10 @@ def main():
         canable.close()
         expect_silent_bus()
         failed = run(canable, TESTS)
-    except (Unsafe, Failed) as error:
+    except Unsafe as error:
         sys.exit(f"STOPPED: {error}. Check that H and L only go to the CANable.")
+    except Failed as error:
+        sys.exit(f"STOPPED: {error}")
     finally:
         with contextlib.suppress(OSError):
             canable.close()
