@@ -1,7 +1,8 @@
 # Building and installing
 
-This is for building the firmware yourself. It needs a computer with Python and USB, and
-only the AtomS3-Lite.
+This is for building the firmware yourself. To only install it, use
+[Revvia's install page](https://revvia.github.io/adapter). Building needs a computer with
+Python and USB, and only the AtomS3-Lite.
 
 To install it, only connect USB-C, with a normal, uncut cable, and never while the adapter is
 connected to a vehicle. This replaces the program that M5Stack installed.
@@ -90,9 +91,13 @@ may be connected. Other USB devices can't be chosen by mistake.
 
 ## Installing again
 
-Repeat the steps from step 3. **The command for Linux in step 7 makes the adapter forget all
-paired phones and computers, but they still remember the adapter, and connecting fails.** So
-on each of them:
+**With Revvia's install page,** phones and computers stay paired when the adapter has working
+firmware that Revvia installed. Otherwise, the adapter forgets them, and the page says how to
+pair again. Keeping them paired this way wasn't tried on a real adapter yet.
+
+**When you build it yourself,** repeat the steps from step 3. **The command for Linux in
+step 7 makes the adapter forget all paired phones and computers, but they still remember the
+adapter, and connecting fails.** So on each of them:
 
 1. Open the Bluetooth settings, and remove or forget "Revvia CAN Bridge".
 2. [Pair again](../README.md#use-it): hold the large button for 3 seconds until the light

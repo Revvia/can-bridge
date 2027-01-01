@@ -45,8 +45,15 @@ summer sun.
 
 ## Put it together
 
-1. **Install the firmware** on the AtomS3-Lite: [every step is here](docs/building.md). There
-   is no file to download yet.
+**For a Sondors Metacycle,** Metacyclopedia shows
+[every step, with photos of building it](https://metacyclopedia.github.io/connect-via-bluetooth/),
+including the cable for its USB port.
+
+1. **Install the firmware** on the AtomS3-Lite with
+   [Revvia's install page](https://revvia.github.io/adapter), in Chrome or Edge on a computer.
+   It shows every step. On Linux, you may first need
+   [permission to use serial ports](https://github.com/Revvia/revvia.github.io/blob/master/docs/capturing.md#as-serial-port).
+   You can also [build it yourself](docs/building.md).
 2. **Push the AtomS3-Lite onto the CAN base,** all the way.
 3. **Put the two CAN wires into the terminals H and L** of the CAN base, and tighten the
    screws. Leave X and G empty.
@@ -84,11 +91,11 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 ## Use it
 
 1. **Turn the vehicle on.** Without power, the controller says nothing.
-2. **Pair, only the first time.** If "Revvia CAN Bridge" is already in the Bluetooth settings
-   of this phone or computer, remove it there first. That is necessary
-   [after installing again](docs/building.md#installing-again). Then hold the large button on top
-   for 3 seconds until the light blinks in cyan (blue-green), and release it. You have 60
-   seconds to connect.
+2. **Pair, only the first time,** or when
+   [installing again](docs/building.md#installing-again) made the adapter forget this phone or
+   computer. If "Revvia CAN Bridge" is still in its Bluetooth settings then, remove it there
+   first. Then hold the large button on top for 3 seconds until the light blinks in cyan
+   (blue-green), and release it. You have 60 seconds to connect.
 3. **Connect in Revvia:** "Bluetooth CAN Adapter" on the Capture page for recording, or
    "Bluetooth Adapter" for the settings. Choose "Revvia CAN Bridge".
 
@@ -169,8 +176,10 @@ This firmware has the [MIT license](LICENSE). The built file also has parts of o
 | Part | License |
 | --- | --- |
 | [Arduino core for the ESP32](https://github.com/espressif/arduino-esp32) 2.0.17 | LGPL 2.1 or later |
-| [ESP-IDF](https://github.com/espressif/esp-idf) 4.4.7 | Apache 2.0, with parts under other free licenses |
-| [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino) 2.6.1 | Apache 2.0, with TinyCrypt and micro-ecc under BSD licenses |
+| [ESP-IDF](https://github.com/espressif/esp-idf) 4.4.7 | Apache 2.0, with newlib, FreeRTOS, the TLSF allocator and other parts under their own free licenses |
+| [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino) 2.6.1 | Apache 2.0, with TinyCrypt, micro-ecc and parts of FreeBSD under BSD licenses |
 
 Everything that is needed to build it again with a changed version of these parts is
-[described here](docs/building.md).
+[described here](docs/building.md). The
+[full license texts](https://revvia.github.io/firmware/LICENSES.txt) are next to the file that
+Revvia installs.
