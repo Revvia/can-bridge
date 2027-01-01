@@ -164,7 +164,7 @@ over USB can only listen, and the other way around.
 
 USB doesn't always say when a program is gone. After 5 seconds of silence, the adapter ends the
 connection and what it allowed. With a program for other CAN adapters (slcan), it only listens
-again when the program closes the port.
+again soon after the program closes the port, when what it sent before that is done.
 
 Once the adapter has started, no program can restart it over USB, by opening the port or with
 signals. For a new firmware, somebody has to hold the button on the side.

@@ -105,8 +105,8 @@ LAWICEL CANUSB:
 | `M0`, `M1` | While closed: whether `O` is normal, or only listens like `L`, until the port closes |
 | `t1232AABB`, `T000001232AABB` | Send a frame with an 11-bit or 29-bit ID: the ID, the length, the data. No CAN FD. |
 | `r1232`, `R000001232` | The same for a remote frame, without data |
-| `C` | Close. What was sent just before still goes out, until 0.1 seconds pass without a frame. The same with `L` after `O`. |
-| `Z0`, `Z1` | Without or with times in the frames |
+| `C` | Close. What was sent just before still goes out, until 0.1 seconds pass without a frame. The same with `L` after `O`. To stop a long list of frames at once, unplug the adapter. |
+| `Z0`, `Z1` | Without or with times in the frames, until the port closes |
 | `F` | Problems since the last time, or since it was opened: `02` too many frames waited to be sent, `08` frames were lost, `80` bus errors |
 | `V`, `N` | Version and serial number. Every adapter has the same number. |
 

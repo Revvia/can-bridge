@@ -495,10 +495,13 @@ def test_sending(canable):
     """Programs for other adapters can send any frame, and confirm those of others."""
     odd = [b"t0000", b"t7FF80123456789ABCDEF", b"T1FFFFFFF2AB01", b"T000001230", b"r1232"]
     # More than can wait, without looking at the answers
-    many = numbered_frames(1000)
+    count = 0
 
     with Adapter(adapter_path()) as adapter:
-        for bitrate in ("S6", "S5"):
+        # 10, 500 and 250 kbit/s
+        for bitrate, size in (("S0", 400), ("S6", 1000), ("S5", 1000)):
+            many = numbered_frames(size)
+            count += len(odd) + len(many)
             expect_same_bus(canable, adapter, bitrate)
             adapter.write(b"C\rO\r")
             adapter.wait(0.3)
@@ -553,7 +556,7 @@ def test_sending(canable):
 
     expect(heard == many[:20], f"only {len(heard)} of the last 20 arrived")
 
-    return f"{2 * (len(odd) + len(many)) + sent + 21} frames arrived in order"
+    return f"{count + sent + 21} frames arrived in order"
 
 
 def test_odd_input(_):

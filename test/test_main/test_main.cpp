@@ -581,7 +581,7 @@ void slcan_that_sends_uses_the_adapter() {
     run(200);
     TEST_ASSERT_TRUE(can.stats().silent);
     // The next one may only want to listen, and doesn't know what this one left.
-    type("M1\rS7\r");
+    type("C\rM1\rS7\r");
     run(200);
     computer.isOpen = true;
     run(50);

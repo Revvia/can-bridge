@@ -93,9 +93,8 @@ struct {
     LossReport busErrors;
     // Frames that it wanted to send while too many waited, since it asked with F
     bool sendFull = false;
-    // The number of sent frames, and when it changed
-    uint32_t sent = 0;
-    uint64_t sentAtUs = 0;
+    // When there was room for a frame to send. Each one that goes out makes some.
+    uint64_t sendRoomAtUs = 0;
 
     // Begins with the next frame, and without losses. Call it with the lock.
     void skip() {
@@ -457,18 +456,11 @@ bool setSlcanBitrate(uint16_t kbit, const CanStats &stats) {
 // is slowed down instead of losing frames.
 bool mustSlcanWait(uint64_t nowUs) {
     if (!slcanMaySend() || can.hasRoomToSend()) {
-        slcan.sentAtUs = nowUs;
+        slcan.sendRoomAtUs = nowUs;
         return false;
     }
 
-    const uint32_t sent = can.stats().sent;
-
-    if (sent != slcan.sent) {
-        slcan.sent = sent;
-        slcan.sentAtUs = nowUs;
-    }
-
-    return nowUs - slcan.sentAtUs < kSendPatienceUs;
+    return nowUs - slcan.sendRoomAtUs < kSendPatienceUs;
 }
 
 // Writes what the answer has before its end. Returns false when it isn't done.
