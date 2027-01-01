@@ -72,6 +72,13 @@ class FakeCanable:
         pass
 
 
+class RunTest(unittest.TestCase):
+    def test_notices_a_restart(self):
+        uptimes = iter([100, 100, 2, 2, 2])
+        tests = [("fine", lambda _: ""), ("restarts", lambda _: ""), ("fine", lambda _: "")]
+        self.assertEqual(desk.run(None, tests, lambda: next(uptimes)), 1)
+
+
 class SilentBusTest(unittest.TestCase):
     def check(self, *received):
         adapter = mock.MagicMock()

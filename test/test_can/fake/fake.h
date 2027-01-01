@@ -64,6 +64,7 @@ struct FakeHardware {
     std::vector<twai_message_t> sent;
     uint32_t alerts = 0;
     bool refusesFrames = false;
+    bool started = false;
     // Whether another device confirms what this one sends
     bool confirms = true;
     // What the controller on the bus does with a frame that was sent
@@ -249,7 +250,13 @@ inline esp_err_t twai_driver_install(const twai_general_config_t *general,
 
     return ESP_OK;
 }
+// The real one refuses this while it runs.
 inline esp_err_t twai_driver_uninstall() {
+    if (hardware.started && !hardware.busOff) {
+        return ESP_FAIL;
+    }
+
+    hardware.started = false;
     hardware.installed = false;
 
     return ESP_OK;
@@ -260,10 +267,19 @@ inline esp_err_t twai_start() {
     }
 
     hardware.inReset = false;
+    hardware.started = true;
 
     return ESP_OK;
 }
-inline esp_err_t twai_stop() { return ESP_OK; }
+inline esp_err_t twai_stop() {
+    if (!hardware.started || hardware.busOff) {
+        return ESP_FAIL;
+    }
+
+    hardware.started = false;
+
+    return ESP_OK;
+}
 inline esp_err_t twai_receive(twai_message_t *message, TickType_t wait) {
     if (!hardware.waiting.empty()) {
         *message = hardware.waiting.front();

@@ -19,6 +19,7 @@ import contextlib
 import fcntl
 import glob
 import os
+import random
 import re
 import select
 import struct
@@ -381,6 +382,51 @@ def test_other_program(canable):
     return f"{len(frames)} frames in 5 s, and sending is refused"
 
 
+def test_odd_input(_):
+    """Nothing that arrives may restart it. run() looks at that after every test."""
+    lines = [
+        *(x + y for x in "tTrRSOLCZFVNMmXUWsaAeE?!#" for y in ("", "0", "1", "9", "123")),
+        *("", " ", "\n", "!", "!C", "!H", "!K", "!C01", "!C0G", "!X1234", "t" * 5000, "!C" * 2500),
+    ]
+    random_bytes = random.Random(1).randbytes(20000)
+
+    with Adapter(adapter_path()) as adapter:
+        for line in lines:
+            adapter.write(line.encode() + b"\r")
+            adapter.wait(0.01)
+
+        # Commands without a connection
+        for first in range(256):
+            adapter.write(line_of("C", bytes([first])))
+
+        adapter.connect()
+
+        # Without 06, so nothing can be allowed, and not 10 to 13
+        for first in [*range(6), *range(7, 16), 255]:
+            for size in (1, 2, 3, 10, 125, 200):
+                adapter.write(line_of("C", bytes([first] + [0] * (size - 1))))
+                adapter.wait(0.01)
+
+        for at in range(0, len(random_bytes), 500):
+            adapter.write(random_bytes[at : at + 500])
+            adapter.wait(0.01)
+
+    # Opened and closed while much is on its way
+    for _ in range(20):
+        with Adapter(adapter_path()) as adapter:
+            adapter.write(b"\rO\rV\rN\rF\r" * 50)
+
+    with Adapter(adapter_path()) as adapter:
+        # As it was before
+        adapter.write(b"\rC\rS5\r")
+        adapter.connect()
+        adapter.must(b"\x02\xfa\x00")
+        # The answer shows that it still works.
+        adapter.must(b"\x01")
+
+    return f"{len(lines)} lines, all commands, and {len(random_bytes)} random bytes"
+
+
 class Bench:
     """The adapter, and a controller on the bus that answers meanwhile"""
 
@@ -549,24 +595,43 @@ TESTS = [
     ("Full bus", test_full_bus),
     ("A program that is too slow", test_slow_program),
     ("Another CAN program", test_other_program),
+    ("Odd input", test_odd_input),
     ("Settings", test_settings),
     ("Port closed while writing", test_gone_while_writing),
     ("A program that hangs", test_silent_program),
 ]
 
 
-def run(canable, tests):
+def adapter_uptime():
+    """In seconds. Waits for an adapter that just restarted."""
+    end = time.monotonic() + 5
+
+    while not glob.glob(ADAPTER) and time.monotonic() < end:
+        time.sleep(0.1)
+
+    with Adapter(adapter_path()) as adapter:
+        adapter.connect()
+
+        return adapter.status().uptime / 1e6
+
+
+def run(canable, tests, uptime=time.monotonic):
     """Returns how many failed."""
     failed = 0
+    started = time.monotonic() - uptime()
 
     for name, test in tests:
         try:
-            print(f"ok      {name}: {test(canable)}", flush=True)
+            result = test(canable)
+            restarted = time.monotonic() - uptime() - started
+            expect(restarted < 1.5, "it restarted")
+            print(f"ok      {name}: {result}", flush=True)
         except Unsafe:
             raise
         except Exception as error:  # Also damaged data. The others can still tell something.
             failed += 1
             print(f"FAILED  {name}: {error!r}", flush=True)
+            started = time.monotonic() - uptime()
 
     return failed
 
@@ -579,7 +644,7 @@ def main():
         expect_empty_bus(canable)
         canable.close()
         expect_silent_bus()
-        failed = run(canable, TESTS)
+        failed = run(canable, TESTS, adapter_uptime)
     except Unsafe as error:
         sys.exit(f"STOPPED: {error}. Check that H and L only go to the CANable.")
     except Failed as error:
