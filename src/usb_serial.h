@@ -22,7 +22,7 @@ public:
     int read();
     // How many bytes can be written now
     size_t room() const;
-    // Only for loop(). Nothing happens while no program is connected.
+    // Only for loop(). Nothing happens while no program is connected, or with size 0.
     void write(const char *data, size_t size);
 
     // One round of the task
