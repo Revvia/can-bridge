@@ -52,11 +52,13 @@ candump -l can0
 Or with [python-can](https://python-can.readthedocs.io/):
 
 ```sh
-python3 -m can.logger -i slcan -c /dev/ttyACM0 -b 250000 --listen-only=True -f recording.log
+python3 -m can.logger -i slcan -c /dev/ttyACM0 -b 250000 --listen-only -f recording.log
 ```
 
-**To also send,** use `-o` in place of `-l`, or leave out `--listen-only=True`. Check the bit
-rate first.
+With python-can before 4.7, write `--listen-only=True`.
+
+**To also send,** use `-o` in place of `-l`, or leave out `--listen-only`. Check the bit rate
+first.
 
 If the last program crashed, the recording can begin with a frame or two from before. To avoid
 that, unplug the adapter and plug it in again first.
