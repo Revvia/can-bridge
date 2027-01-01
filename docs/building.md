@@ -122,12 +122,11 @@ The [tests at the desk](bench-tests.md) check everything else.
   - `command`, `status`, `version`, `slcan`: the formats
   - `client_link.h`, `usb_link`: what Bluetooth and USB have in common, and USB
   - `id_filter`: which IDs are recorded
-  - `bitrate_detector`, `rate_proof.h`: finding the bit rate and being sure of it
+  - `bitrate_detector`: finding the bit rate
+  - `crc16`: the checksum of the lines over USB
   - `pairing`: who may pair and who may use the adapter
   - `button.h`, `led_events.h`, `led_patterns`, `loss_report.h`
-  - `transmit_gate`: decides what may be sent, and when
-  - `controller_talk`, `settings_block`: the messages of a Votol controller
-- `src/can_bus`: the CAN driver and its task. `test/test_can` runs it with imitated
+- `src/can_bus`: the CAN driver and its task, which records and sends. `test/test_can` runs it with imitated
   hardware.
 - `src/pairing_guard`: puts the rules of `pairing` into the Bluetooth library.
   `test/test_nimble` runs it together with the library's own code for connections, pairing
@@ -138,15 +137,12 @@ The [tests at the desk](bench-tests.md) check everything else.
 - `src/usb_driver.c`: the Arduino core's driver for the chip's USB part, with several
   mistakes corrected. They are marked "Changed". `test/test_usb_driver` runs it with imitated
   registers.
-- `src/main.cpp`: connects everything. `test/test_main` runs it with an imitated controller.
+- `src/main.cpp`: connects everything. `test/test_main` runs it with an imitated bus.
 - `tools/ble2candump.py`: converts a saved Bluetooth recording
-- `tools/pretend_controller.py`: plays a controller through a USB CAN adapter, for tests at a
-  desk
-- `tools/desk_test.py`: tests the real adapter over USB, with a USB CAN adapter
+- `tools/desk_test.py`: tests the real adapter over USB, with a USB CAN adapter (`canable.py`)
 - `tools/package.py`: builds one file for installing, and refuses it without
   room for two copies, which a later update over Bluetooth needs
 - [protocol.md](protocol.md): Bluetooth and USB, for other programs
-- [controller.md](controller.md): what is on the CAN bus
 
 It uses the Arduino core because it has a CAN (TWAI) driver with error counters, works
 with NimBLE, which is much smaller than the other Bluetooth stack, and needs no large

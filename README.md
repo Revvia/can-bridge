@@ -1,22 +1,22 @@
 # Revvia CAN Bridge
 
-A small Bluetooth and USB adapter for the CAN bus of a motor controller that you put together
-yourself, in a few minutes and **without soldering**. It works with
-[Revvia](https://revvia.github.io/) and with any program that speaks
-[its open protocol](docs/protocol.md).
+A small Bluetooth and USB adapter for any CAN bus that you put together yourself, in a few
+minutes and **without soldering**. It works with any device on the bus, and with every program
+that speaks [its open protocol](docs/protocol.md) or slcan.
 
 - **Record** everything that is on the CAN bus. It can find the bit rate by itself, record
   only chosen IDs, and it counts everything that got lost.
-- **Read and write the settings of a Votol controller,** and see its live values.
-- **Use other CAN programs** over USB, such as python-can, SavvyCAN or Linux's `slcand`. They can
-  record and send any frame, [as with other USB CAN adapters](docs/protocol.md#with-other-can-programs-slcan).
-- **It sends nothing by itself.** For a recording with Revvia, it only listens. It asks the controller only
-  when a paired phone or a program over USB wants that, for example because you opened the settings in Revvia.
+- **Send any frame** over Bluetooth or USB, also several in a row with exact pauses.
+- **Use it with other CAN programs** over USB, such as python-can, SavvyCAN or Linux's `slcand`,
+  [like other USB CAN adapters](docs/protocol.md#with-other-can-programs-slcan).
+- **Only listen** whenever you want. After each start and each new connection, it does that until a program
+  turns sending on.
 
-The vehicle can be anything that has a CAN bus: a motorcycle, a scooter, a go-kart or
-something homemade. Reading and writing settings needs a Votol controller. The Sondors
-Metacycle is the vehicle that it was made with, and the only one where it was tried so far.
-**This is version 2. It is new, and [much is still untested](docs/safety.md#untested).**
+The bus can be in a motorcycle, a scooter, a go-kart, a machine or something homemade. It has classic CAN at up to
+1,000 kbit/s, and no CAN FD. [Revvia](https://revvia.github.io/) is one program for it: it records any bus,
+and reads and changes the settings of Votol motor controllers.
+
+**This is version 3. It is new, and [much is still untested](docs/safety.md#untested).**
 
 ## The important warnings
 
@@ -25,11 +25,10 @@ Metacycle is the vehicle that it was made with, and the only one where it was tr
   Switch it off before you touch any wire.
 - **Only one supply.** The adapter gets its 5 V through its USB-C port, and from nowhere
   else.
-- **Never plug it in, restart it, install on it or write settings while riding.** It can
+- **Never plug it in, restart it or install on it while the vehicle or machine moves.** It can
   disturb the bus [for a moment](docs/safety.md#the-moment-of-switching-on) when it gets
-  power, and writing turns the drive off.
-- **Wrong settings can damage the controller, or make it unusable.** The adapter writes what
-  the program tells it to.
+  power.
+- **The adapter sends what the program tells it to,** and doesn't know what that does.
 
 ## What you need
 
@@ -92,18 +91,18 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 
 ## Use it
 
-1. **Turn the vehicle on.** Without power, the controller says nothing.
+1. **Turn the vehicle or machine on.** Without power, its devices say nothing.
 2. **Pair, only the first time,** or when
    [installing again](docs/building.md#installing-again) made the adapter forget this phone or
    computer. If "Revvia CAN Bridge" is still in its Bluetooth settings then, remove it there
    first. Then hold the large button on top for 3 seconds until the light blinks in cyan
    (blue-green), and release it. You have 60 seconds to connect.
-3. **Connect in Revvia:** "Bluetooth CAN Adapter" on the Capture page for recording, or
-   "Bluetooth Adapter" for the settings. Choose "Revvia CAN Bridge".
+3. **Connect in your program,** and choose "Revvia CAN Bridge". In Revvia, that is "Bluetooth CAN Adapter" on
+   the Capture page for recording, or "Bluetooth Adapter" for the settings of a Votol controller.
 
 **Over USB instead,** from version 2.2: connect the USB-C port to the computer with a normal
 data cable. Nothing has to be paired. In Revvia, choose "USB CAN Adapter as serial port" on the Capture
-page, or "USB Adapter" for the settings. Other programs can [record as well](docs/recording.md#over-usb).
+page, or "USB Adapter" for the settings. For other programs, see [recording](docs/recording.md#over-usb).
 Only one can use the adapter at a time: the phone or the computer, whichever came first.
 
 Revvia needs Chrome on Android, or Chrome or Edge on a computer. For recording with another
@@ -117,13 +116,12 @@ app, see [recording without Revvia](docs/recording.md).
 | The same, with one blink in the dark part | Blue, green blink | Waiting for a paired phone, and frames arrive |
 | Steady | Blue | A paired phone or a program over USB is connected, the bus is quiet |
 | Fast even flicker, 4 per second | Green | The same, receiving |
+| The same flicker, with orange | Orange and green, or only orange | The adapter also sends frames |
 | Even blinking, once per second | Cyan | A new phone can pair, for up to 60 seconds. Also while the button is held long enough for that. |
 | Steady for 2 seconds | Green | A new phone was paired |
 | Steady for 4 seconds | White | All phones are forgotten |
 | 3 short blinks, then a pause | Red | Errors on the bus in the last 2 seconds. Right after holding the button for 10 seconds: forgetting the phones failed, so do it again. |
 | 1 second on, half a second off | Red | The CAN hardware doesn't start |
-| 2 short blinks, then a pause | Purple | Writing is allowed at the moment |
-| Long flash of 0.4 seconds | Orange | A write or a restart was really sent. Reading doesn't show this. |
 
 A busy bus doesn't make anything faster. The
 brightness is in `led_patterns.h`.
@@ -152,20 +150,14 @@ of the frames and the status, and how to connect from a web page.
 | `02` | Set the bit rate, 125, 250, 500 or 1000 kbit/s, or find it | |
 | `03`, `04` | Start and stop sending the frames. The adapter remembers the last 4096. | |
 | `05` | Clear the memory and the counters | |
-| `06` | Allow reading, allow writing for up to 60 seconds, or end that | |
+| `06` | Turn sending on, or only listen | |
 | `07` to `0A` | Choose which IDs are recorded | |
-| `10` | Read the settings of a Votol controller | `06` |
-| `11` | Read its live values | `06` and `10` |
-| `12` | Write its settings | `06` for writing, and `10` |
-| `13` | Restart it | `06` for writing |
-
-There is no command that sends a frame of your choice.
+| `14` | Send up to 20 frames of your choice | `06` |
 
 ## More
 
 - [Building and installing](docs/building.md), with an overview of the code
 - [The protocol](docs/protocol.md) over Bluetooth and USB
-- [The messages of the controller](docs/controller.md) on the CAN bus
 - [One cable for power and CAN](docs/usb-cable.md), from a USB cable
 - [Recording without Revvia](docs/recording.md)
 - [Safety, pairing, and what is untested](docs/safety.md)

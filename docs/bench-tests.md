@@ -9,7 +9,7 @@ send the frame again.
 **Results so far, all from 2026-12-31 and with version 1:** tests 1, 2 and 13 passed. In test 13,
 one frame was received 65,512 times, until the USB CAN adapter was switched off. Tests 4 and 15
 passed in part: pairing and recording with Revvia worked on a laptop with Linux, but not every
-detail was checked. The others have not been done yet. With version 2.0, only pairing and the tests 17 and 19 to 21 were done, and with version 2.2 [the program for USB](#over-usb), replugging, writing and pairing.
+detail was checked. The others have not been done yet. With version 2.2, only [the program for USB](#over-usb), replugging and pairing were done.
 
 1. **[Install](building.md)** with only USB-C connected, with a normal, uncut cable. It says `Hash of data verified`, or "Installed" on Revvia's install page.
 2. **Unplug, put the AtomS3-Lite on the CAN base, connect USB-C again.** Leave the CAN terminal empty. The light pulses slowly in blue. Long red with short gaps means that the CAN hardware didn't start.
@@ -17,7 +17,7 @@ detail was checked. The others have not been done yet. With version 2.0, only pa
 4. **Pair:** hold the large button on top for 3 seconds until the light is cyan, then release it. Connect to "Revvia CAN Bridge", read the status and accept. The light is green for 2 seconds, then steady blue.
 5. **Read the status.** It starts with `01-10-01-00-FA-00`. `14` as the second byte is also fine. With `00` or `04`, don't connect the adapter to a vehicle.
 6. **Watch USB** (`pio device monitor`) while connecting. Close the monitor afterwards. It says `# Bluetooth connection 0` or `1`. With 2 or more, stop: the library has no room for that.
-7. **Ask for the version:** turn on notifications of the command characteristic and write `01`. The answer is `81 00 02 01 00 01 C3 00 10 20 0F 00 00 00`. See [the protocol](protocol.md#features) for what the numbers mean.
+7. **Ask for the version:** turn on notifications of the command characteristic and write `01`. The answer is `81 00 03 00 00 01 C3 00 10 20 17 00 00 00`. See [the protocol](protocol.md#features) for what the numbers mean.
 8. **Reconnect,** then restart the adapter and reconnect again. The light is steady blue both times, without the button. If it isn't, read the status once more: some phones only encrypt the connection then.
 9. **Connect and cancel quickly,** about 50 times, also while walking out of range. The slow blue pulse always comes back, and the phone can connect again.
 10. **Pair the same phone again:** remove the adapter on the phone, then hold the button for 3 seconds. Green for 2 seconds, and no restart.
@@ -28,33 +28,29 @@ detail was checked. The others have not been done yet. With version 2.0, only pa
 15. **Record with Revvia:** open Capture on the phone, choose "Bluetooth CAN Adapter" and start. On the bus of test 13, connect the USB CAN adapter again and send one frame, which then repeats: many frames arrive. Unplug the adapter, plug it in again: the recording continues. Stop, and look at the recording.
 16. **Let it run for an hour** like this. The time since the start, bytes 30 to 37 of the status, must never go back: that would be a restart. At the end, look at "Frames" and "Missing" in Revvia. The bus of test 13 is almost full, so some can be missing, but they must be counted.
 
-## Sending, with a simulated controller
+## Sending over Bluetooth
 
-`tools/pretend_controller.py` plays a Votol controller through a USB CAN adapter with slcan firmware, such as a CANable 2. It needs Linux or macOS with Python, and a bus like in test 13, **with nothing else on it, and never a vehicle.** It says what it hears, and warns about messages that must never come. It saves no log. To keep one: `python3 -u tools/pretend_controller.py | tee controller.log`. This replaces an older log. Reading, writing and restarting worked with version 2 (2026-12-31).
+On the bus of test 13, with the USB CAN adapter open in its normal mode at 250 kbit/s, and **nothing else**. Turn on notifications of the command characteristic first.
 
-17. **Start it:** `python3 tools/pretend_controller.py`. The light of the adapter flickers green when a phone is connected.
-18. **Nothing while only recording:** record with Revvia for a minute, through "Bluetooth CAN Adapter" on the Capture page. The program heard nothing.
-19. **Read:** connect with Revvia through "Bluetooth Adapter". Without a press on the button, Revvia shows the settings and live values, and the program says that it was read.
-20. **Write:** change one setting in Revvia and write it. The light blinks twice in purple meanwhile. The program shows exactly this change, and Revvia says that it was stored.
-21. **Restart,** when Revvia offers it. The setting is still there afterwards.
-22. **Stop in the middle:** begin a write, and unplug the adapter at once. Either the write is complete, or nothing is stored.
-23. **Disconnect and connect again.** Reading works again at once.
+17. **Not without asking:** write `14 00 02 23 01 AA BB`. The answer is `94 06`, and the USB CAN adapter gets nothing.
+18. **Send:** write `06 01`, then the same again. The answers are `86 00` and `94 00 01`, and the USB CAN adapter gets the ID `123` with `AA BB` once. The light flickers in orange for a moment.
+19. **Nobody there:** close the USB CAN adapter in its program, and send the same again. The answer is `94 0E 00` after less than a second. Nothing arrives when you open it again.
+20. **Disconnect and connect again.** Sending is off, as in test 17.
 
 ## Over USB
 
 Connect the adapter to the computer with a normal, uncut data cable, on the bus of test 13. Close everything else that uses its serial port.
 
-**Most of this runs by itself,** in about four minutes: `python3 tools/desk_test.py`, with the USB CAN adapter of test 17 and nothing else on the bus. It checks the name, that programs can't restart the adapter, a full bus, also with many commands, slow and hanging programs, slcan, also sending, odd input, and reading, writing and restarting, also when the port closes during a write or while it sends. After each test, it looks whether the adapter restarted. What follows is what it can't see: the light, the buttons, Bluetooth and Revvia.
+**Most of this runs by itself,** in about four minutes: `python3 tools/desk_test.py`, with a CANable 2 that has its serial (slcan) firmware as the USB CAN adapter, and nothing else on the bus. It needs Linux. It checks the name, that programs can't restart the adapter, a full bus, also with many commands, slow and hanging programs, slcan, odd input, and sending in both ways, also when the port closes meanwhile. After each test, it looks whether the adapter restarted. What follows is what it can't see: the light, the buttons, Bluetooth and Revvia.
 
-24. **Open it:** in Chrome or Edge, choose "USB CAN Adapter as serial port" on Revvia's Capture page and start. In the list, it is called "Revvia CAN Bridge". The light becomes steady blue or flickers green, and doesn't go dark for a moment first, which would be a restart.
-25. **Record** as in test 15, also with unplugging.
-26. **One at a time:** connect a paired phone during this. Revvia on the phone says that the adapter is in use. Stop on the computer: the phone can connect.
-27. **Close the tab without stopping.** After at most 5 seconds, the light goes back to the slow pulse.
-28. **Another program:** record with [python-can](recording.md#over-usb), and with SavvyCAN or `slcand` if you have them. Send a frame with it: the CANable gets it. With the program set to only listen, sending does nothing.
-29. **Settings:** do tests 19 to 23 again with "USB Adapter" in Revvia, and once on a phone with a USB-C cable. In test 22, also close the tab during a write.
-30. **Install again with Revvia's install page.** With a phone paired and Revvia connected over USB, press "Install Adapter Firmware" on the Capture page, then "Install". It asks to disconnect first. Do that, hold the button on the side until the green light comes on, and install. The phone connects without pairing.
-31. **Sleep:** on a USB port or powered hub that keeps its power, let the computer sleep for a minute while Revvia records over USB, and once with the port closed. Afterwards recording works, without plugging in again.
-32. **Plug in again:** on a powered hub, unplug the hub from the computer while another program records, and plug it in again. The adapter keeps its power. Recording works again.
-33. **A refused request:** while another program records on a full bus, run `sudo lsusb -v -d 303a:4001`. Recording goes on.
+21. **Open it:** in Chrome or Edge, choose "USB CAN Adapter as serial port" on Revvia's Capture page and start. In the list, it is called "Revvia CAN Bridge". The light becomes steady blue or flickers green, and doesn't go dark for a moment first, which would be a restart.
+22. **Record** as in test 15, also with unplugging.
+23. **One at a time:** connect a paired phone during this. Revvia on the phone says that the adapter is in use. Stop on the computer: the phone can connect.
+24. **Close the tab without stopping.** After at most 5 seconds, the light goes back to the slow pulse.
+25. **Another program:** record with [python-can](recording.md#over-usb), and with SavvyCAN or `slcand` if you have them. Send a frame with it: the CANable gets it. With the program set to only listen, sending does nothing.
+26. **Install again with Revvia's install page.** With a phone paired and Revvia connected over USB, press "Install Adapter Firmware" on the Capture page, then "Install". It asks to disconnect first. Do that, hold the button on the side until the green light comes on, and install. The phone connects without pairing.
+27. **Sleep:** on a USB port or powered hub that keeps its power, let the computer sleep for a minute while Revvia records over USB, and once with the port closed. Afterwards recording works, without plugging in again.
+28. **Plug in again:** on a powered hub, unplug the hub from the computer while another program records, and plug it in again. The adapter keeps its power. Recording works again.
+29. **A refused request:** while another program records on a full bus, run `sudo lsusb -v -d 303a:4001`. Recording goes on.
 
-Only then use it with [a vehicle](../README.md#connect-it-to-a-can-bus), parked. Read first, and compare the settings with those from another adapter before the first write.
+Only then use it with [a vehicle](../README.md#connect-it-to-a-can-bus), parked. Record first, before you send anything.

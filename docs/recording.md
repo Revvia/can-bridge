@@ -4,8 +4,8 @@ With Revvia, connect and let its Capture page do the rest. These steps are for n
 an app that shows every detail.
 
 1. Pair as in the [tests at the desk](bench-tests.md). The vehicle is parked and switched
-   off. Connect the adapter to it, then switch the vehicle on. Without power, the
-   controller says nothing.
+   off. Connect the adapter to it, then switch the vehicle on. Without power, its
+   devices say nothing.
 2. In nRF Connect, connect to "Revvia CAN Bridge". On Android, **request an MTU of 517**.
    With the smallest MTU, frames don't fit and nothing is sent.
 3. Turn on notifications of the command characteristic, the status and the frames.
@@ -20,9 +20,7 @@ an app that shows every detail.
 7. Write `03 00` to the command characteristic. Frames begin to arrive, and the second byte
    of the status becomes `11`, or `31` or `71` with a filter.
 8. First record a minute while nothing else happens. Then do what you want to see, and
-   note the time of each step. With the Votol software and
-   [the blue adapter](usb-cable.md#the-blue-votol-adapter-at-the-same-time), these steps are
-   good: connect, read the settings, and let it show live values for a while.
+   note the time of each step.
 9. Write `04` to stop. Save the log and convert it:
 
    ```sh
@@ -33,8 +31,7 @@ an app that shows every detail.
 with `#` are remarks: which time in the phone's log belongs to the first frame, where a
 new recording begins, and which kind of filter was on. For programs that don't like them,
 remove them with `grep -v '^#'`. The times are seconds since the adapter was switched on.
-The converter also reports whether anything is missing or damaged. When the same log
-also has the settings of a controller, each time counts as one damaged value.
+The converter also reports whether anything is missing or damaged.
 
 ## Over USB
 

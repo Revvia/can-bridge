@@ -101,17 +101,3 @@ shows the voltage.
 
 If it isn't about 5 V, stop here. Otherwise plug the AtomS3-Lite onto the CAN base again, all
 the way, and plug in USB-C.
-
-## The blue Votol adapter at the same time
-
-This is only needed to record what the Votol software does. Use a **passive splitter**: one
-plug, two sockets, nothing else inside. A USB hub doesn't work, because these wires
-don't carry USB here. Many splitters carry data to only one socket, so check it before,
-with nothing plugged in:
-
-- All four contacts of the plug are connected straight through to the same contacts in
-  **both** sockets. The two in the middle matter most: they are CAN.
-- No contact is connected to another one.
-
-The splitter's plug goes only into the vehicle. Leave the red and the black wire of
-the blue adapter insulated, as always.

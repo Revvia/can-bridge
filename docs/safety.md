@@ -38,45 +38,28 @@ while the vehicle is parked. It should stay on for the whole recording.
 base's 5-pin header P1, so that it doesn't touch the AtomS3-Lite. Then connect the base's
 side of it to the 3.3 V on pin 1 of the same header, so that the transceiver's input is
 always high. Check afterwards that pin 1 and pin 4 of the 4-pin header (ground) aren't
-connected. Receiving works as before. Then it can't read or write settings.
+connected. Receiving works as before.
 
 ## Sending
 
-The adapter sends nothing by itself.
+The adapter sends nothing by itself, and doesn't confirm the frames of others, until a program
+turns sending on. That ends with the connection, and every new one begins with only listening.
+Frames that the adapter already took still go out, so that no message is cut in the middle.
 
-**Programs for other CAN adapters** (slcan, over USB) can send any frame at any bit rate, like
-with every other adapter. Nothing below holds them back. See [the commands](protocol.md#with-other-can-programs-slcan).
+**It is a general CAN adapter. What is sent is up to the program,** like with every other adapter.
+It doesn't check the bit rate, and it doesn't know what a frame does. A wrong bit rate disturbs the bus, and
+some frames can stop or damage a machine. So listen first, and only send what you know.
 
-**Revvia, and every program with [the adapter's own commands](protocol.md#commands),** can only send
-[the messages for a Votol controller](controller.md) that read and write its settings, read
-live values and restart it. It can't send a frame of its choice, and there is no
-remote control, no storing of a calibration and no firmware update. It needs all of this:
-
-- a phone that is paired, with an encrypted connection, or [a program over USB](#usb)
-- a command from it that allows this, in the same connection. It allows reading until
-  the connection ends, or also writing and restarting for at most 60 seconds.
-- 250 kbit/s, and a bit rate that was just proven right: at least 50 frames without an error
-  between them, the last one less than a second ago
-- for writing, that the same connection read the settings before
-
-It ends when the connection ends. After too many errors on the bus
-(bus-off), nothing is sent anymore until then. The task for the CAN bus also
-checks the bit rate and the time by itself.
+When nobody confirms a frame, or after too many errors, it
+[gives up and says so](protocol.md#sending).
 
 **Holding the button for 3 seconds only ends it for a moment.** It disconnects, but
 a program can connect again and go on. To stop a paired phone for good, hold the button
 for 10 seconds, which forgets all of them, or unplug the adapter.
 
-**What it doesn't check is whether settings make sense, or whether the motor stands still.**
-That is what the program is for. Revvia checks both. Another program on a paired
-phone or computer could restart the controller while riding.
-
-A few milliseconds after a message, the controller answers. When it doesn't, the adapter
-waits before the next one, because the controller could take it as the rest of the last one.
-
 ## Is it really silent?
 
-This check is for listening. While sending is allowed, the adapter confirms the frames of
+This check is for listening. While sending is on, the adapter confirms the frames of
 others, and that is right.
 
 It needs a small bus on the desk: H to H,
@@ -127,13 +110,13 @@ may finish up to 40 seconds later, so that there is time for the question on the
 Over Bluetooth, only a paired phone with an encrypted connection can read anything or send
 commands. Others are disconnected after some seconds.
 
-**A paired phone needs no press on the button to read or write** (decided on 2026-12-31).
-So a program on it can write settings whenever it is in range and the vehicle is on. Forget
+**A paired phone needs no press on the button to send** (decided on 2026-12-31).
+So a program on it can do that whenever it is in range. Forget
 the phones that shouldn't do that, by holding the button for 10 seconds.
 
 What remains:
 
-- **Whoever pairs in this time can read and write from then on,** also a stranger nearby with
+- **Whoever pairs in this time can record and send from then on,** also a stranger nearby with
   a normal phone. If the light showed that a phone was paired, but yours isn't connected, hold
   the button for 10 seconds to forget all, and pair again.
 - A paired phone that is near can take the only connection while you pair a new one.
@@ -158,12 +141,11 @@ What remains:
 ## USB
 
 **Whoever has the USB cable needs no pairing:** every program on that computer that may use serial
-ports can read and write settings with the same commands as a phone, or send any frame like
-with other CAN adapters. A web page has to ask first. While a phone uses the adapter, a program
+ports can record and send. A web page has to ask first. While a phone uses the adapter, a program
 over USB can only listen, and the other way around.
 
 USB doesn't always say when a program is gone. After 5 seconds of silence, the adapter ends the
-connection and what it allowed. With a program for other CAN adapters (slcan), it only listens
+connection, and only listens again. With a program for other CAN adapters (slcan), it only listens
 again soon after the program closes the port, when what it sent before that is done.
 
 Once the adapter has started, no program can restart it over USB, by opening the port or with
@@ -171,39 +153,29 @@ signals. For a new firmware, somebody has to hold the button on the side.
 
 ## Untested
 
-**Version 2.2 was tried with one real controller,** the one of a Metacycle, on 2027-01-01, with
+**Version 3.0** has a new way of sending over Bluetooth, and for Revvia over USB. It was only tested with
+simulations so far. Recording, USB, pairing and sending with other programs are as in
+version 2.2.
+
+**Version 2.2 was tried with one vehicle,** a Sondors Metacycle with a Votol controller, on 2027-01-01, with
 Revvia in Chrome on Linux over USB. Recording worked, also after USB was unplugged and plugged in
-again. So did changing the soft start level. Over Bluetooth, a new phone could be paired, and a
+again, and on an Android phone. So did changing a setting of the controller. Over Bluetooth, a new phone could be paired, and a
 laptop that was paired before this version was installed stayed paired.
 
-At a desk, [a program](bench-tests.md#over-usb) on Linux tested it the same day, with a simulated
-controller. All 12 tests passed three times in a row. Each time, about 6,000 sent frames arrived
+At a desk, [a program](bench-tests.md#over-usb) on Linux tested it the same day. All 12 tests passed three times in a row. Each time, about 6,000 sent frames arrived
 in order at 20, 250 and 500 kbit/s, and USB kept working when the port closed 150 times while the
 adapter sent. On a completely full bus with 8 bytes in each frame, USB passed on everything to a
 program for other CAN adapters, for 15 seconds at each bit rate: about 1,880 frames each second at
 250 kbit/s, 3,760 at 500 and 7,520 at 1,000.
 
-Nobody tried it yet with python-can, SavvyCAN or `slcand`, on Windows or macOS, over USB on a
-phone, or for sending to other devices than a CANable. Shorter frames, of which more fit on the
+Nobody tried it yet with python-can, SavvyCAN or `slcand`, on Windows or macOS, or for sending to other devices than a CANable. Shorter frames, of which more fit on the
 bus, and Revvia above 250 kbit/s weren't tried either. Linux put USB to sleep once while no
 program used it, and then the adapter answered without a restart. Three things were only tried
 in simulations: sleeping during a recording, plugging USB in again while the adapter keeps its
 power, and USB requests that the adapter refuses.
 
-What follows is about version 2.0. Version 2.1 was never published.
-
-**Version 2.0 was tried with the same controller,** on 2026-12-31, with
-Revvia in Chrome on Linux. Every setting that can be read over CAN was the same as with the blue
-Votol adapter. Then it changed one setting, the soft start level, and changed it back. Reading after each write showed exactly that, and no other setting had
-changed. After writing, the controller restarted by itself, as the owner saw. Revvia sends
-`13` after a write, so that very likely works, but the CAN bus wasn't recorded. Nobody noted
-whether the settings were read before or after the restart, so [it isn't certain that they
-were stored](controller.md#the-settings).
-
-With [a simulated controller](bench-tests.md#sending-with-a-simulated-controller), reading, live
-values, writing and restarting worked the same day, and it refused to read or write before
-that was allowed. A laptop stayed paired when only the program was replaced. The silence of
-version 2 wasn't tested again.
+**Version 2.0 was tried with the same vehicle** over Bluetooth on 2026-12-31. A laptop stayed
+paired when only the program was replaced. The silence wasn't tested again since version 1.
 
 These worked with version 1 and the real parts on 2026-12-31: installing, pairing and recording with
 Revvia, [the cable](usb-cable.md), 65,512 frames in 21 seconds without a loss, and that the
@@ -211,13 +183,8 @@ adapter doesn't acknowledge frames at 250 kbit/s. Most of it was with the firmwa
 it was renamed to "Revvia CAN Bridge". The renamed one was installed the same day, and it
 doesn't acknowledge frames either. The rest was only tested on a computer:
 
-- **Version 2 with any other controller,** and other settings than that one. Its messages are
-  the same, byte for byte, as the ones of the blue Votol adapter that were recorded on a
-  Metacycle.
-- A recording of restarting a real controller with `13`
+- Sending to other devices than that controller and a CANable
 - That phones stay paired when Revvia's install page installs again
-- Live values from a real controller
-- What happens on a real controller when a write fails or is interrupted
 - Everything else on the device: the other LED signals, forgetting the phones with the
   button, watchdog, memory use, running for more than 10 minutes
 - Pairing with nRF Connect, and with Chrome on Android, Windows and macOS. Also that it is
@@ -233,8 +200,7 @@ doesn't acknowledge frames either. The rest was only tested on a computer:
   [that moment](#the-moment-of-switching-on) wasn't measured.
 - That the log of nRF Connect can be converted. The tests use the format of a log in
   Nordic's forum.
-- The bus of other vehicles. For the Metacycle, 250 kbit/s is right, and the CAN
-  IDs `3ff` for the software and `3fe` for the controller were recorded there.
+- The bus of other vehicles and machines
 
 ## Worth measuring
 
