@@ -45,6 +45,7 @@ ADAPTER = "/dev/serial/by-id/usb-Revvia_Revvia_CAN_Bridge_*"
 NAME = "Revvia CAN Bridge"
 ALLOW_READING = bytes([6, 2, 0])
 ALLOW_WRITING = bytes([6, 1, 60])
+BITRATE = 250
 NOT_ALLOWED = 6
 NOT_PROVEN = 7
 BUSY = 4
@@ -249,6 +250,8 @@ def expect_silent_bus():
     """The adapter hears nothing either, while the CANable sends nothing."""
     with Adapter(adapter_path()) as adapter:
         adapter.connect()
+        # Another program can have left another one.
+        adapter.must(b"\x02" + BITRATE.to_bytes(2, "little"))
         before = adapter.status().received
         adapter.wait(3)
 
@@ -421,7 +424,10 @@ def test_other_program(canable):
 
 def frame_lines(lines):
     """Only the frames, written like the adapter does"""
-    return [x[:1] + x[1:].upper() for x in lines if x.startswith((b"t", b"T", b"r", b"R"))]
+    # The CANable adds old data to remote frames, which have none.
+    ends = {b"t": None, b"T": None, b"r": 5, b"R": 10}
+
+    return [x[:1] + x[1 : ends[x[:1]]].upper() for x in lines if x[:1] in ends]
 
 
 def numbered_frames(count):
@@ -498,8 +504,8 @@ def test_sending(canable):
     count = 0
 
     with Adapter(adapter_path()) as adapter:
-        # 10, 500 and 250 kbit/s
-        for bitrate, size in (("S0", 400), ("S6", 1000), ("S5", 1000)):
+        # 20, 500 and 250 kbit/s. The CANable can't do 10: its firmware sets another rate.
+        for bitrate, size in (("S1", 400), ("S6", 1000), ("S5", 1000)):
             many = numbered_frames(size)
             count += len(odd) + len(many)
             expect_same_bus(canable, adapter, bitrate)
@@ -557,6 +563,31 @@ def test_sending(canable):
     expect(heard == many[:20], f"only {len(heard)} of the last 20 arrived")
 
     return f"{count + sent + 21} frames arrived in order"
+
+
+def test_closing_while_sending(canable):
+    """USB goes on when a program is gone while the adapter still answers it."""
+    frames = b"\r".join(numbered_frames(1000)) + b"\r"
+    end = time.monotonic() + 40
+    rounds = 0
+
+    while time.monotonic() < end:
+        # The adapter's USB driver needed certain moments to fail, so they all differ.
+        size = (100, 500, 1000)[rounds % 3] * len(frames) // 1000
+        rounds += 1
+
+        with Adapter(adapter_path()) as adapter:
+            adapter.write(b"\rC\rS5\rO\r")
+            adapter.wait(0.01 * (rounds % 30))
+            adapter.write(frames[:size])
+
+        time.sleep(0.01 * (rounds % 7))
+        canable.lines(0)
+
+        with Adapter(adapter_path()) as adapter:
+            adapter.connect()
+
+    return f"{rounds} times"
 
 
 def test_odd_input(_):
@@ -774,6 +805,7 @@ TESTS = [
     ("A program that is too slow", test_slow_program),
     ("Another CAN program", test_other_program),
     ("Sending of another program", test_sending),
+    ("Port closed while sending", test_closing_while_sending),
     ("Odd input", test_odd_input),
     ("Settings", test_settings),
     ("Port closed while writing", test_gone_while_writing),

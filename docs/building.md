@@ -135,8 +135,8 @@ The [tests at the desk](bench-tests.md) check everything else.
 - `src/ble_link`: the Bluetooth service
 - `src/usb_serial`: the serial port on USB-C, with its name and IDs. `test/test_usb_serial` runs
   it with an imitated USB library.
-- `src/usb_memory`: corrects how the USB library divides the chip's memory for packets.
-  `test/test_usb_memory` runs it.
+- `src/usb_driver.c`: the Arduino core's driver for the chip's USB part, with three mistakes
+  corrected. They are marked "Changed". `test/test_usb_driver` runs it with imitated registers.
 - `src/main.cpp`: connects everything. `test/test_main` runs it with an imitated controller.
 - `tools/ble2candump.py`: converts a saved Bluetooth recording
 - `tools/pretend_controller.py`: plays a controller through a USB CAN adapter, for tests at a

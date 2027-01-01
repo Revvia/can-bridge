@@ -188,10 +188,15 @@ inline void vTaskDelay(TickType_t ms) { hardware.nowUs += ms * 1000; }
 inline void xTaskCreatePinnedToCore(void (*)(void *), const char *, int, void *,
                                     int, void *, int) {}
 struct portMUX_TYPE {};
+
+// How often a lock is taken now
+inline int locked;
 #define portMUX_INITIALIZER_UNLOCKED \
     {}
-#define portENTER_CRITICAL(lock) (void)(lock)
-#define portEXIT_CRITICAL(lock) (void)(lock)
+#define portENTER_CRITICAL(lock) ((void)(lock), locked++)
+#define portENTER_CRITICAL_ISR(lock) portENTER_CRITICAL(lock)
+#define portEXIT_CRITICAL(lock) ((void)(lock), locked--)
+#define portEXIT_CRITICAL_ISR(lock) portEXIT_CRITICAL(lock)
 
 enum twai_mode_t { TWAI_MODE_NORMAL, TWAI_MODE_NO_ACK, TWAI_MODE_LISTEN_ONLY };
 struct twai_dev_t {
