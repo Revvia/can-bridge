@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests the real adapter over USB on a desk, in about three minutes.
+"""Tests the real adapter over USB on a desk, in about four minutes.
 
 usage: tools/desk_test.py
 
@@ -566,26 +566,32 @@ def test_sending(canable):
 
 
 def test_closing_while_sending(canable):
-    """USB goes on when a program is gone while the adapter still answers it."""
-    frames = b"\r".join(numbered_frames(1000)) + b"\r"
-    end = time.monotonic() + 40
-    rounds = 0
+    """USB goes on when a program is gone while the adapter still answers it.
 
-    while time.monotonic() < end:
+    The fault came about once in 70 times, so passing once proves little. The simulated test
+    test_usb_driver finds it every time.
+    """
+    frames = b"\r".join(numbered_frames(1000)) + b"\r"
+    rounds = 150
+
+    for index in range(rounds):
         # The adapter's USB driver needed certain moments to fail, so they all differ.
-        size = (100, 500, 1000)[rounds % 3] * len(frames) // 1000
-        rounds += 1
+        size = (100, 500, 1000)[index % 3] * len(frames) // 1000
 
         with Adapter(adapter_path()) as adapter:
             adapter.write(b"\rC\rS5\rO\r")
-            adapter.wait(0.01 * (rounds % 30))
+            adapter.wait(0.01 * (index % 30))
             adapter.write(frames[:size])
 
-        time.sleep(0.01 * (rounds % 7))
+        time.sleep(0.01 * (index % 7))
         canable.lines(0)
 
         with Adapter(adapter_path()) as adapter:
             adapter.connect()
+
+    # Nothing may be left for the next test.
+    while canable.lines(0.2):
+        pass
 
     return f"{rounds} times"
 
@@ -649,6 +655,8 @@ class Bench:
 
         self.controller.stored = self.controller.shown = bytes(settings)
         self.player = Player(canable, self.controller)
+        self.played_at = time.monotonic()
+        self.longest_pause = 0
         self.adapter = None
 
     def __enter__(self):
@@ -656,11 +664,16 @@ class Bench:
 
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, _, error, __):
         self.adapter.close()
 
+        # A busy computer answers too late for the adapter.
+        if error:
+            print(f"        The controller got {self.said[-3:]}.", flush=True)
+            print(f"        Its longest pause was {self.longest_pause:.2f} s.", flush=True)
+
     def open(self):
-        self.adapter = Adapter(adapter_path(), self.player.step)
+        self.adapter = Adapter(adapter_path(), self.step)
 
         try:
             self.adapter.connect()
@@ -668,11 +681,17 @@ class Bench:
             self.adapter.close()
             raise
 
+    def step(self, seconds):
+        now = time.monotonic()
+        self.longest_pause = max(self.longest_pause, now - self.played_at)
+        self.played_at = now
+        self.player.step(seconds)
+
     def play(self, seconds):
         end = time.monotonic() + seconds
 
         while time.monotonic() < end:
-            self.player.step(0.001)
+            self.step(0.001)
 
     def allow(self, command):
         for _ in range(15):

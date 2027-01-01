@@ -80,9 +80,12 @@ static const char *TAG = "TUSB:DCD";
 static intr_handle_t usb_ih;
 
 
-// Changed: the library sends from one core while the interrupt may run on the other. Both
-// change the same transfer and the same register, and a change could get lost.
-static portMUX_TYPE _in_lock = portMUX_INITIALIZER_UNLOCKED;
+// Changed: the library starts a transfer on one core while the interrupt may run on the other.
+// Both change the same transfer and the same registers, and a change could get lost.
+static portMUX_TYPE _lock = portMUX_INITIALIZER_UNLOCKED;
+
+// Changed: waiting for the chip had no end.
+#define WAIT_FOR(condition) for (int i = 0; i < 10000 && !(condition); i++) {}
 
 static uint32_t _setup_packet[2];
 
@@ -97,6 +100,21 @@ static uint8_t get_free_fifo(void)
 {
   if (_allocated_fifos < EP_FIFO_NUM) return _allocated_fifos++;
   return 0;
+}
+
+// Changed: the number of the FIFO before was still there, and "all" stayed after a start. A
+// request that the adapter refuses then threw away what waited in the others.
+static void flush_tx_fifo(uint32_t fifo_num)
+{
+  USB0.grstctl = (USB0.grstctl & ~USB_TXFNUM_M) | (fifo_num << USB_TXFNUM_S);
+  USB0.grstctl |= USB_TXFFLSH_M;
+}
+
+// Changed: this was written out at each place.
+static uint32_t read_rx_word(void)
+{
+  volatile uint32_t *rx_fifo = USB0.fifo[0];
+  return *rx_fifo;
 }
 
 // Setup the control endpoint 0.
@@ -141,8 +159,7 @@ static void bus_reset(void)
   //   * 1 location for global NAK (not required/used here).
   //   * It is recommended to allocate 2 times the largest packet size, therefore
   //   Recommended value = 10 + 1 + 2 x (16+2) = 47 --> Let's make it 52
-  USB0.grstctl |= 0x10 << USB_TXFNUM_S; // fifo 0x10,
-  USB0.grstctl |= USB_TXFFLSH_M;        // Flush fifo
+  flush_tx_fifo(0x10); // all
   USB0.grxfsiz = 52;
 
   // Control IN uses FIFO 0 with 64 bytes ( 16 32-bit word )
@@ -224,6 +241,7 @@ void dcd_init(uint8_t rhport)
                  USB_USBRSTMSK_M   |
                  USB_ENUMDONEMSK_M |
                  USB_RESETDETMSK_M |
+                 USB_WKUPINTMSK_M  | // Changed: this was missing. See USB_USBSUSP_M below.
                  USB_DISCONNINTMSK_M; // host most only
   if (did_persist) {
     USB0.grstctl &= ~USB_TXFNUM_M;
@@ -266,7 +284,8 @@ void dcd_set_address(uint8_t rhport, uint8_t dev_addr)
 {
   (void)rhport;
   ESP_LOGV(TAG, "DCD init - Set address : %u", dev_addr);
-  USB0.dcfg |= ((dev_addr & USB_DEVADDR_V) << USB_DEVADDR_S);
+  // Changed: a second address was mixed with the first.
+  USB0.dcfg = (USB0.dcfg & ~USB_DEVADDR_M) | ((dev_addr & USB_DEVADDR_V) << USB_DEVADDR_S);
   // Response with status after changing device address
   dcd_edpt_xfer(rhport, tu_edpt_addr(0, TUSB_DIR_IN), NULL, 0);
 }
@@ -397,6 +416,9 @@ void dcd_edpt_close_all(uint8_t rhport)
   usb_out_endpoint_t *out_ep = &(USB0.out_ep_reg[0]);
   usb_in_endpoint_t *in_ep = &(USB0.in_ep_reg[0]);
 
+  // Changed: see _lock.
+  portENTER_CRITICAL(&_lock);
+
   // Disable non-control interrupt
   USB0.daintmsk = USB_OUTEPMSK0_M | USB_INEPMSK0_M;
 
@@ -412,6 +434,7 @@ void dcd_edpt_close_all(uint8_t rhport)
   }
 
   _allocated_fifos = 1;
+  portEXIT_CRITICAL(&_lock);
 }
 
 bool dcd_edpt_xfer(uint8_t rhport, uint8_t ep_addr, uint8_t *buffer, uint16_t total_bytes)
@@ -423,8 +446,14 @@ bool dcd_edpt_xfer(uint8_t rhport, uint8_t ep_addr, uint8_t *buffer, uint16_t to
 
   xfer_ctl_t * xfer = XFER_CTL_BASE(epnum, dir);
 
-  // Changed: see _in_lock.
-  portENTER_CRITICAL(&_in_lock);
+  // Changed: see _lock.
+  portENTER_CRITICAL(&_lock);
+
+  // Changed: the computer can close the endpoint meanwhile. This divided by 0 then.
+  if (xfer->max_size == 0) {
+    portEXIT_CRITICAL(&_lock);
+    return false;
+  }
 
   xfer->buffer       = buffer;
   // xfer->ff           = NULL; // TODO support dcd_edpt_xfer_fifo API
@@ -461,7 +490,7 @@ bool dcd_edpt_xfer(uint8_t rhport, uint8_t ep_addr, uint8_t *buffer, uint16_t to
     USB0.out_ep_reg[epnum].doepctl  |= USB_EPENA0_M | USB_CNAK0_M;
   }
 
-  portEXIT_CRITICAL(&_in_lock);
+  portEXIT_CRITICAL(&_lock);
   return true;
 }
 
@@ -489,19 +518,19 @@ void dcd_edpt_stall(uint8_t rhport, uint8_t ep_addr)
     } else {
       // Stop transmitting packets and NAK IN xfers.
       in_ep[epnum].diepctl |= USB_DI_SNAK1_M;
-      while ((in_ep[epnum].diepint & USB_DI_SNAK1_M) == 0) ;
+      // Changed: this waited forever for a bit of the register above.
+      WAIT_FOR((in_ep[epnum].diepint & USB_D_INEPNAKEFF0_M) != 0);
 
       // Disable the endpoint. Note that both SNAK and STALL are set here.
       in_ep[epnum].diepctl |= (USB_DI_SNAK1_M | USB_D_STALL1_M | USB_D_EPDIS1_M);
-      while ((in_ep[epnum].diepint & USB_D_EPDISBLD0_M) == 0) ;
+      WAIT_FOR((in_ep[epnum].diepint & USB_D_EPDISBLD0_M) != 0);
       in_ep[epnum].diepint = USB_D_EPDISBLD0_M;
     }
 
     // Flush the FIFO, and wait until we have confirmed it cleared.
     uint8_t const fifo_num = ((in_ep[epnum].diepctl >> USB_D_TXFNUM1_S) & USB_D_TXFNUM1_V);
-    USB0.grstctl |= (fifo_num << USB_TXFNUM_S);
-    USB0.grstctl |= USB_TXFFLSH_M;
-    while ((USB0.grstctl & USB_TXFFLSH_M) != 0) ;
+    flush_tx_fifo(fifo_num);
+    WAIT_FOR((USB0.grstctl & USB_TXFFLSH_M) == 0);
   } else {
     // Only disable currently enabled non-control endpoint
     if ((epnum == 0) || !(out_ep[epnum].doepctl & USB_EPENA0_M)) {
@@ -512,12 +541,12 @@ void dcd_edpt_stall(uint8_t rhport, uint8_t ep_addr)
       // anyway, and it can't be cleared by user code. If this while loop never
       // finishes, we have bigger problems than just the stack.
       USB0.dctl |= USB_SGOUTNAK_M;
-      while ((USB0.gintsts & USB_GOUTNAKEFF_M) == 0) ;
+      WAIT_FOR((USB0.gintsts & USB_GOUTNAKEFF_M) != 0);
 
       // Ditto here- disable the endpoint. Note that only STALL and not SNAK
       // is set here.
       out_ep[epnum].doepctl |= (USB_STALL0_M | USB_EPDIS0_M);
-      while ((out_ep[epnum].doepint & USB_EPDISBLD0_M) == 0) ;
+      WAIT_FOR((out_ep[epnum].doepint & USB_EPDISBLD0_M) != 0);
       out_ep[epnum].doepint = USB_EPDISBLD0_M;
 
       // Allow other OUT endpoints to keep receiving.
@@ -562,8 +591,6 @@ void dcd_edpt_clear_stall(uint8_t rhport, uint8_t ep_addr)
 static void receive_packet(xfer_ctl_t *xfer, /* usb_out_endpoint_t * out_ep, */ uint16_t xfer_size)
 {
   ESP_EARLY_LOGV(TAG, "USB - receive_packet");
-  volatile uint32_t *rx_fifo = USB0.fifo[0];
-
   // See above TODO
   // uint16_t remaining = (out_ep->DOEPTSIZ & UsbDOEPTSIZ_XFRSIZ_Msk) >> UsbDOEPTSIZ_XFRSIZ_Pos;
   // xfer->queued_len = xfer->total_len - remaining;
@@ -600,7 +627,7 @@ static void receive_packet(xfer_ctl_t *xfer, /* usb_out_endpoint_t * out_ep, */ 
     // to collect.
     if (to_recv_size >= 4) {
       for (uint16_t i = 0; i < to_recv_size_aligned; i += 4) {
-        uint32_t tmp = (*rx_fifo);
+        uint32_t tmp = read_rx_word();
         base[i] = tmp & 0x000000FF;
         base[i + 1] = (tmp & 0x0000FF00) >> 8;
         base[i + 2] = (tmp & 0x00FF0000) >> 16;
@@ -610,7 +637,7 @@ static void receive_packet(xfer_ctl_t *xfer, /* usb_out_endpoint_t * out_ep, */ 
 
     // Do not read invalid bytes from RX FIFO.
     if (to_recv_rem != 0) {
-      uint32_t tmp = (*rx_fifo);
+      uint32_t tmp = read_rx_word();
       uint8_t *last_32b_bound = base + to_recv_size_aligned;
 
       last_32b_bound[0] = tmp & 0x000000FF;
@@ -626,7 +653,7 @@ static void receive_packet(xfer_ctl_t *xfer, /* usb_out_endpoint_t * out_ep, */ 
   // Changed: this counted what didn't fit too. A computer that sent more than it announced so
   // made the next packet land behind the buffer. What doesn't fit is only taken off the FIFO.
   for (uint16_t i = (to_recv_size + 3) / 4; i < (xfer_size + 3) / 4; i++) {
-    (void) *rx_fifo;
+    read_rx_word();
   }
 
   xfer->queued_len += to_recv_size;
@@ -721,12 +748,10 @@ static void read_rx_fifo(void)
       break;
 
     case 0x06: { // Step1: Setup data packet received
-      volatile uint32_t *rx_fifo = USB0.fifo[0];
-
       // We can receive up to three setup packets in succession, but
       // only the last one is valid. Therefore we just overwrite it
-      _setup_packet[0] = (*rx_fifo);
-      _setup_packet[1] = (*rx_fifo);
+      _setup_packet[0] = read_rx_word();
+      _setup_packet[1] = read_rx_word();
 
       ESP_EARLY_LOGV(TAG, "TUSB IRQ - RX : Setup packet : 0x%08x 0x%08x", _setup_packet[0], _setup_packet[1]);
     }
@@ -775,9 +800,6 @@ static void handle_epout_ints(void)
 
 static void handle_epin_ints(void)
 {
-  // Changed: see _in_lock.
-  portENTER_CRITICAL_ISR(&_in_lock);
-
   // GINTSTS will be cleared with DAINT == 0
   // DAINT for a given EP clears when DIEPINTx is cleared.
   // IEPINT will be cleared when DAINT's out bits are cleared.
@@ -826,8 +848,6 @@ static void handle_epin_ints(void)
       }
     }
   }
-
-  portEXIT_CRITICAL_ISR(&_in_lock);
 }
 
 
@@ -870,9 +890,10 @@ static void _dcd_int_handler(void* arg)
   if(int_status & USB_USBSUSP_M)
   {
     USB0.gintsts = USB_USBSUSP_M;
-    //dcd_event_bus_signal(rhport, DCD_EVENT_SUSPEND, true);
-    dcd_event_bus_signal(rhport, DCD_EVENT_UNPLUGGED, true);
-    _allocated_fifos = 1;
+    // Changed: this said unplugged. When the computer sleeps and wakes up without setting up
+    // the adapter again, the port stayed dead. Unplugged looks the same, and for the library
+    // the port isn't connected either way. Plugging in again begins with a reset.
+    dcd_event_bus_signal(rhport, DCD_EVENT_SUSPEND, true);
   }
 
   if(int_status & USB_WKUPINT_M)
@@ -906,6 +927,8 @@ static void _dcd_int_handler(void* arg)
     dcd_event_bus_signal(rhport, DCD_EVENT_SOF, true);
   }
 
+  // Changed: see _lock.
+  portENTER_CRITICAL_ISR(&_lock);
 
   if (int_status & USB_RXFLVI_M) {
     // RXFLVL bit is read-only
@@ -931,22 +954,25 @@ static void _dcd_int_handler(void* arg)
     handle_epin_ints();
   }
 
+  portEXIT_CRITICAL_ISR(&_lock);
+
   // Without handling
-  USB0.gintsts |= USB_CURMOD_INT_M  |
-                  USB_MODEMIS_M     |
-                  USB_OTGINT_M      |
-                  USB_NPTXFEMP_M    |
-                  USB_GINNAKEFF_M   |
-                  USB_GOUTNAKEFF    |
-                  USB_ERLYSUSP_M    |
-                  USB_USBSUSP_M     |
-                  USB_ISOOUTDROP_M  |
-                  USB_EOPF_M        |
-                  USB_EPMIS_M       |
-                  USB_INCOMPISOIN_M |
-                  USB_INCOMPIP_M    |
-                  USB_FETSUSP_M     |
-                  USB_PTXFEMP_M;
+  // Changed: "|=" also cleared what came meanwhile, such as a reset or waking up, and
+  // USB_USBSUSP_M was here too.
+  USB0.gintsts = USB_CURMOD_INT_M  |
+                 USB_MODEMIS_M     |
+                 USB_OTGINT_M      |
+                 USB_NPTXFEMP_M    |
+                 USB_GINNAKEFF_M   |
+                 USB_GOUTNAKEFF    |
+                 USB_ERLYSUSP_M    |
+                 USB_ISOOUTDROP_M  |
+                 USB_EOPF_M        |
+                 USB_EPMIS_M       |
+                 USB_INCOMPISOIN_M |
+                 USB_INCOMPIP_M    |
+                 USB_FETSUSP_M     |
+                 USB_PTXFEMP_M;
 }
 
 void dcd_int_enable (uint8_t rhport)

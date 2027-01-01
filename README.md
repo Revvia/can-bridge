@@ -179,7 +179,7 @@ This firmware has the [MIT license](LICENSE). The built file also has parts of o
 | --- | --- |
 | [Arduino core for the ESP32](https://github.com/espressif/arduino-esp32) 2.0.17 | LGPL 2.1 or later |
 | [ESP-IDF](https://github.com/espressif/esp-idf) 4.4.7 | Apache 2.0, with newlib, FreeRTOS, the TLSF allocator and other parts under their own free licenses |
-| [TinyUSB](https://github.com/hathach/tinyusb), as part of the Arduino core | MIT |
+| [TinyUSB](https://github.com/hathach/tinyusb), as part of the Arduino core, and its driver in `src/usb_driver.c` | MIT |
 | [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino) 2.6.1 | Apache 2.0, with TinyCrypt, micro-ecc and parts of FreeBSD under BSD licenses |
 
 Everything that is needed to build it again with a changed version of these parts is

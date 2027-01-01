@@ -119,7 +119,7 @@ void UsbSerial::passOn() {
         xStreamBufferReceive(waiting, packet, sizeof(packet), portMAX_DELAY);
     size_t sent = 0;
 
-    // What is left when the program is gone is thrown away. Only the last packet can still
+    // What is left when the program is gone is thrown away. The last packets can still
     // be in the library, and reach the next program.
     while (sent < size && connected()) {
         // The library would wait forever for more room than this.

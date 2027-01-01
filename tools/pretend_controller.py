@@ -205,11 +205,11 @@ class Canable:
 
     def open(self, bitrate="S5"):
         # The first line ends whatever another program left there. What comes before the
-        # version is from before, too.
+        # version is from before, too. Frames also have such digits, but not at the beginning.
         self.write("?" * 160 + "\rC\rV\r")
         text = b""
 
-        while not re.search(rb"[0-9a-f]{7}[^\r]*\r", text):
+        while not re.search(rb"(^|\r)[0-9a-f]{7}[^\r]*\r", text):
             if not select.select([self.file], [], [], 1)[0]:
                 raise TimeoutError
 

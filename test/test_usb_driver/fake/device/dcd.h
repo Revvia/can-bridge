@@ -54,7 +54,9 @@ struct Transfer {
 inline Transfer finished;
 inline int busResets;
 
-inline void dcd_event_bus_signal(uint8_t, int, bool) {}
+inline int lastSignal;
+
+inline void dcd_event_bus_signal(uint8_t, int signal, bool) { lastSignal = signal; }
 inline void dcd_event_bus_reset(uint8_t, int, bool) { busResets++; }
 inline void dcd_event_setup_received(uint8_t, const uint8_t *, bool) {}
 inline void dcd_event_xfer_complete(uint8_t, uint8_t endpoint, uint32_t length, int, bool) {

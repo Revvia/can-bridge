@@ -191,12 +191,20 @@ struct portMUX_TYPE {};
 
 // How often a lock is taken now
 inline int locked;
+inline void (*onLock)() = nullptr;
+
+inline void takeLock() {
+    if (locked++ == 0 && onLock) {
+        onLock();
+    }
+}
+
 #define portMUX_INITIALIZER_UNLOCKED \
     {}
-#define portENTER_CRITICAL(lock) ((void)(lock), locked++)
-#define portENTER_CRITICAL_ISR(lock) portENTER_CRITICAL(lock)
-#define portEXIT_CRITICAL(lock) ((void)(lock), locked--)
-#define portEXIT_CRITICAL_ISR(lock) portEXIT_CRITICAL(lock)
+#define portENTER_CRITICAL(mux) ((void)(mux), takeLock())
+#define portENTER_CRITICAL_ISR(mux) portENTER_CRITICAL(mux)
+#define portEXIT_CRITICAL(mux) ((void)(mux), locked--)
+#define portEXIT_CRITICAL_ISR(mux) portEXIT_CRITICAL(mux)
 
 enum twai_mode_t { TWAI_MODE_NORMAL, TWAI_MODE_NO_ACK, TWAI_MODE_LISTEN_ONLY };
 struct twai_dev_t {

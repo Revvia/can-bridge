@@ -8,10 +8,15 @@
 // For the count of locks
 #include <driver/gpio.h>
 
+inline int flagReads;
+
 // Writing a 1 clears the bit.
 struct FlagRegister {
     uint32_t value;
-    operator uint32_t() const volatile { return value; }
+    operator uint32_t() const volatile {
+        flagReads++;
+        return value;
+    }
     void operator=(uint32_t bits) volatile { value &= ~bits; }
     void operator|=(uint32_t bits) volatile { value &= ~(value | bits); }
 };
@@ -30,6 +35,33 @@ private:
     }
 };
 
+// Every use takes a word off.
+struct Fifo {
+    uint32_t word;
+    int used;
+    operator volatile uint32_t *() {
+        used++;
+        return &word;
+    }
+};
+
+// As the chip does it: flushing is done at once.
+struct ResetRegister {
+    uint32_t value;
+    uint32_t flushed;
+    operator uint32_t() const { return value; }
+    void operator=(uint32_t bits) { value = bits; }
+    void operator&=(uint32_t bits) { value &= bits; }
+    void operator|=(uint32_t bits) {
+        constexpr uint32_t kFlush = 1 << 5;
+        value = (value | bits) & ~kFlush;
+
+        if (bits & kFlush) {
+            flushed = value >> 6 & 0x1F;
+        }
+    }
+};
+
 enum { USB_IN_EP_NUM = 7, USB_OUT_EP_NUM = 7 };
 
 struct usb_in_endpoint_t {
@@ -45,14 +77,15 @@ struct usb_out_endpoint_t {
 };
 
 struct FakeUsb {
-    uint32_t gotgctl, gahbcfg, gusbcfg, grstctl, gintmsk, grxstsp, grxfsiz, gnptxfsiz;
+    uint32_t gotgctl, gahbcfg, gusbcfg, gintmsk, grxstsp, grxfsiz, gnptxfsiz;
     FlagRegister gotgint, gintsts;
+    ResetRegister grstctl;
     uint32_t dieptxf[4];
     uint32_t dcfg, dctl, dsts, diepmsk, doepmsk, daint, daintmsk;
     SharedRegister dtknqr4_fifoemptymsk;
     usb_in_endpoint_t in_ep_reg[USB_IN_EP_NUM];
     usb_out_endpoint_t out_ep_reg[USB_OUT_EP_NUM];
-    uint32_t fifo[16][1];
+    Fifo fifo[16];
 };
 
 struct FakeUsbWrap {
@@ -93,6 +126,7 @@ inline FakeUsbWrap USB_WRAP;
 #define USB_D_EPTYPE0_M 0xC0000u
 #define USB_D_EPTYPE1_M 0xC0000u
 #define USB_D_EPTYPE1_S 0x12u
+#define USB_D_INEPNAKEFF0_M 0x40u
 #define USB_D_MPS0_M 0x3u
 #define USB_D_MPS0_V 0x3u
 #define USB_D_MPS1_M 0x3u
@@ -176,6 +210,7 @@ inline FakeUsbWrap USB_WRAP;
 #define USB_USBSUSPMSK_M 0x800u
 #define USB_USBSUSP_M 0x800u
 #define USB_VBVALIDOVVAL_M 0x8u
+#define USB_WKUPINTMSK_M 0x80000000u
 #define USB_WKUPINT_M 0x80000000u
 #define USB_XFERCOMPL0_M 0x1u
 #define USB_XFERCOMPLMSK 0x1u

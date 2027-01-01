@@ -43,7 +43,7 @@ void interruptOfSending(uint32_t flags) {
 
 void receivePacket(int endpoint, uint32_t size) {
     constexpr uint32_t kPacket = 2;
-    USB0.fifo[0][0] = 0x64636261;
+    USB0.fifo[0] = {0x64636261, 0};
     USB0.grxstsp = kPacket << USB_PKTSTS_S | size << USB_BCNT_S | endpoint << USB_CHNUM_S;
     interrupt(USB_RXFLVI_M);
 
@@ -67,6 +67,7 @@ void setUp() {
     finished = {};
     busResets = 0;
     locked = 0;
+    onLock = nullptr;
 
     for (int i = 0; i < 4; i++) {
         USB0.dieptxf[i] = kAfterStart[i];
@@ -111,6 +112,29 @@ void a_reset_by_the_computer_forgets_the_address() {
     TEST_ASSERT_EQUAL(2, busResets);
 }
 
+// It wakes up with the address and endpoints from before.
+void sleeping_is_not_unplugging() {
+    dcd_init(0);
+    TEST_ASSERT_BITS_HIGH(USB_USBSUSPMSK_M | USB_WKUPINTMSK_M, USB0.gintmsk);
+
+    const uint8_t fifos = _allocated_fifos;
+    interrupt(USB_USBSUSP_M);
+    TEST_ASSERT_EQUAL(DCD_EVENT_SUSPEND, lastSignal);
+    TEST_ASSERT_EQUAL(fifos, _allocated_fifos);
+
+    interrupt(USB_WKUPINT_M);
+    TEST_ASSERT_EQUAL(DCD_EVENT_RESUME, lastSignal);
+    TEST_ASSERT_EQUAL_HEX32(kAddress, USB0.dcfg & USB_DEVADDR_M);
+}
+
+void what_comes_during_an_interrupt_waits_for_the_next() {
+    constexpr uint32_t kLater = USB_USBRST_M | USB_ENUMDONE_M | USB_USBSUSP_M | USB_WKUPINT_M;
+
+    onLock = [] { USB0.gintsts.value |= kLater; };
+    interruptOfSending(USB_D_XFERCOMPL0_M);
+    TEST_ASSERT_BITS_HIGH(kLater, USB0.gintsts.value);
+}
+
 // Every change of the shared register is checked in tearDown().
 void sends_a_packet() {
     uint8_t text[] = {'t', 'e', 's', 't'};
@@ -121,7 +145,7 @@ void sends_a_packet() {
     TEST_ASSERT_EQUAL_HEX32(1 << USB_D_PKTCNT0_S | 4, USB0.in_ep_reg[kSending].dieptsiz);
 
     interruptOfSending(USB_D_TXFEMP0_M);
-    TEST_ASSERT_EQUAL_HEX32(0x74736574, USB0.fifo[kSending][0]);
+    TEST_ASSERT_EQUAL_HEX32(0x74736574, USB0.fifo[kSending].word);
     TEST_ASSERT_EQUAL(0, finished.count);
 
     // The chip counts down what it took.
@@ -130,6 +154,79 @@ void sends_a_packet() {
     TEST_ASSERT_BITS_LOW(1 << kSending, USB0.dtknqr4_fifoemptymsk.value);
     TEST_ASSERT_EQUAL(1, finished.count);
     TEST_ASSERT_EQUAL(4, finished.length);
+}
+
+// An interrupt on the other core must see all of the transfer before, or all of the new one.
+void a_transfer_changes_only_under_the_lock() {
+    static uint32_t size;
+    static uint16_t length;
+    uint8_t data[2];
+
+    onLock = [] {
+        size = USB0.in_ep_reg[kSending].dieptsiz;
+        length = xfer_status[kSending][TUSB_DIR_IN].total_len;
+    };
+    dcd_edpt_xfer(0, kSendingAddress, data, 1);
+    dcd_edpt_xfer(0, kSendingAddress, data, 2);
+    TEST_ASSERT_EQUAL_HEX32(1 << USB_D_PKTCNT0_S | 1, size);
+    TEST_ASSERT_EQUAL(1, length);
+    TEST_ASSERT_EQUAL_HEX32(1 << USB_D_PKTCNT0_S | 2, USB0.in_ep_reg[kSending].dieptsiz);
+
+    // The interrupt changes nothing before it has the lock either.
+    static uint32_t flags;
+    onLock = [] { flags = USB0.in_ep_reg[kSending].diepint; };
+    interruptOfSending(USB_D_XFERCOMPL0_M);
+    TEST_ASSERT_EQUAL_HEX32(USB_D_XFERCOMPL0_M, flags);
+
+    onLock = [] {
+        flags = USB0.fifo[0].used;
+        onLock = nullptr;
+    };
+    receivePacket(3, 6);
+    TEST_ASSERT_EQUAL(0, flags);
+}
+
+void a_closed_endpoint_takes_no_transfer() {
+    uint8_t byte = 'a';
+
+    dcd_edpt_close_all(0);
+    TEST_ASSERT_FALSE(dcd_edpt_xfer(0, kSendingAddress, &byte, 1));
+    TEST_ASSERT_EQUAL_HEX32(0, USB0.in_ep_reg[kSending].dieptsiz);
+}
+
+void a_new_address_replaces_the_old_one() {
+    dcd_set_address(0, 8);
+    TEST_ASSERT_EQUAL_HEX32(8 << USB_DEVADDR_S, USB0.dcfg & USB_DEVADDR_M);
+}
+
+void refusing_a_request_throws_away_nothing_else() {
+    constexpr uint32_t kAll = 0x10;
+
+    TEST_ASSERT_EQUAL(kAll, USB0.grstctl.flushed);
+    dcd_edpt_stall(0, 0x80);
+    TEST_ASSERT_EQUAL(0, USB0.grstctl.flushed);
+
+    dcd_edpt_stall(0, kSendingAddress);
+    TEST_ASSERT_EQUAL(1, USB0.grstctl.flushed);
+}
+
+// The chip never gives the signs that it waits for here. It goes on all the same.
+void waits_for_the_chip_only_for_a_while() {
+    uint8_t data[64];
+
+    dcd_edpt_xfer(0, kSendingAddress, data, 1);
+    dcd_edpt_xfer(0, 0x03, data, 64);
+    dcd_edpt_stall(0, kSendingAddress);
+    dcd_edpt_stall(0, 0x03);
+
+    TEST_ASSERT_BITS_HIGH(USB_D_STALL1_M, USB0.in_ep_reg[kSending].diepctl);
+    TEST_ASSERT_BITS_HIGH(USB_STALL0_M, USB0.out_ep_reg[3].doepctl);
+
+    // When it gives them, nothing waits.
+    USB0.in_ep_reg[kSending].diepint.value = USB_D_INEPNAKEFF0_M | USB_D_EPDISBLD0_M;
+    flagReads = 0;
+    dcd_edpt_stall(0, kSendingAddress);
+    TEST_ASSERT_LESS_THAN(10, flagReads);
 }
 
 void receives_a_packet() {
@@ -142,6 +239,7 @@ void receives_a_packet() {
     TEST_ASSERT_EQUAL(1, finished.count);
     TEST_ASSERT_EQUAL_HEX8(0x03, finished.endpoint);
     TEST_ASSERT_EQUAL(6, finished.length);
+    TEST_ASSERT_EQUAL(2, USB0.fifo[0].used);
 }
 
 // The computer announced 7 bytes, such as for the settings of a serial port.
@@ -157,9 +255,13 @@ void more_than_announced_stays_out_of_memory() {
     TEST_ASSERT_EQUAL_MEMORY("abcdabc", memory.data, 7);
     TEST_ASSERT_EQUAL(1, finished.count);
     TEST_ASSERT_EQUAL(7, finished.length);
+    // All of it is taken off, otherwise the next packet would begin with the rest.
+    TEST_ASSERT_EQUAL(16, USB0.fifo[0].used);
 
     receivePacket(0, 64);
-    receivePacket(0, 63);
+    TEST_ASSERT_EQUAL(16, USB0.fifo[0].used);
+    receivePacket(0, 61);
+    TEST_ASSERT_EQUAL(16, USB0.fifo[0].used);
     TEST_ASSERT_EQUAL_MEMORY("abcdabc", memory.data, 7);
     TEST_ASSERT_EQUAL_MEMORY(untouched, memory.behind, sizeof(untouched));
 }
@@ -196,7 +298,14 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(an_unexplained_flag_changes_nothing);
     RUN_TEST(a_reset_by_the_computer_forgets_the_address);
+    RUN_TEST(sleeping_is_not_unplugging);
+    RUN_TEST(what_comes_during_an_interrupt_waits_for_the_next);
     RUN_TEST(sends_a_packet);
+    RUN_TEST(a_transfer_changes_only_under_the_lock);
+    RUN_TEST(a_closed_endpoint_takes_no_transfer);
+    RUN_TEST(a_new_address_replaces_the_old_one);
+    RUN_TEST(refusing_a_request_throws_away_nothing_else);
+    RUN_TEST(waits_for_the_chip_only_for_a_while);
     RUN_TEST(receives_a_packet);
     RUN_TEST(more_than_announced_stays_out_of_memory);
     RUN_TEST(sends_from_memory_of_its_own);
