@@ -45,6 +45,10 @@ summer sun.
 
 ## Put it together
 
+**For a Sondors Metacycle,** Metacyclopedia shows
+[every step, with photos of building it](https://metacyclopedia.github.io/connect-via-bluetooth/),
+including the cable for its USB port.
+
 1. **Install the firmware** on the AtomS3-Lite with
    [Revvia's install page](https://revvia.github.io/adapter), in Chrome or Edge on a computer.
    It shows every step. On Linux, you may first need
