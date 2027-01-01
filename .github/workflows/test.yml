@@ -26,8 +26,8 @@ jobs:
       - run: python3 -m unittest discover tools
       - run: pio test -e native -e nimble
       - run: tools/package.py
-      # The rules about pairing only work when the library calls these functions.
-      - name: Check that the library asks about pairing
+      # The rules about pairing, and USB, only work when the libraries call these functions.
+      - name: Check that the libraries call our functions
         run: |
           objdump=$(ls ~/.platformio/packages/toolchain-xtensa-esp32s3/bin/*-objdump)
           "$objdump" -d .pio/build/atoms3-lite/firmware.elf > firmware.txt

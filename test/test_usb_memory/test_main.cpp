@@ -78,6 +78,11 @@ void leaves_the_rest_alone() {
     open(0x03);
     TEST_ASSERT_EQUAL_HEX32_ARRAY(kAfterStart, USB0.dieptxf, 4);
 
+    // Only receiving, or not opened, although the register has a buffer
+    USB0.in_ep_reg[4].diepctl = 1 << 22;
+    open(0x04);
+    TEST_ASSERT_EQUAL_HEX32_ARRAY(kAfterStart, USB0.dieptxf, 4);
+
     works = false;
     open(0x84);
     TEST_ASSERT_EQUAL_HEX32_ARRAY(kAfterStart, USB0.dieptxf, 4);

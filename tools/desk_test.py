@@ -327,6 +327,41 @@ def test_full_bus(canable):
     return f"{len(frames)} frames, {rate:.0f} each second, none missing, nobody confirmed"
 
 
+def test_both_ways(canable):
+    """Received and sent packets share a small memory in the chip."""
+    sizes = (1, 2, 30, 61, 64, 70)
+    count = 0
+
+    with Adapter(adapter_path()) as adapter:
+        adapter.connect()
+        start_flood(canable)
+        adapter.must(b"\x03\x00")
+        adapter.wait(1)
+        before = adapter.status()
+        adapter.reset()
+        end = time.monotonic() + 20
+
+        while time.monotonic() < end:
+            # Unknown commands, so nothing happens but the answers
+            for size in sizes:
+                adapter.write(line_of("C", b"\x7f" + bytes(size - 1)))
+
+            count += len(sizes)
+            expect(adapter.wait(2, lambda: len(adapter.of("A")) >= count), "an answer is missing")
+
+        frames = adapter.frames()
+        answers = set(adapter.of("A"))
+        damaged = adapter.damaged
+        after = adapter.status()
+        expect(answers == {b"\xff\x01"}, f"wrong answers: {answers}")
+        expect(set(frames) == {(0x123, bytes(range(8)))}, "a frame is wrong")
+        expect(damaged == 0, f"{damaged} damaged lines")
+        expect(after.lost == before.lost, "frames lost before the memory")
+        expect(after.overwritten == before.overwritten, "frames lost in the memory")
+
+    return f"{count} commands answered, with {len(frames)} frames in between"
+
+
 def test_slow_program(canable):
     """A program that doesn't read holds nothing up, and losses are counted."""
     with Adapter(adapter_path()) as adapter:
@@ -593,6 +628,7 @@ TESTS = [
     ("Name and ID", test_name),
     ("No restart by programs", test_no_restart),
     ("Full bus", test_full_bus),
+    ("Much both ways", test_both_ways),
     ("A program that is too slow", test_slow_program),
     ("Another CAN program", test_other_program),
     ("Odd input", test_odd_input),
