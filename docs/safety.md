@@ -170,8 +170,8 @@ signals. For a new firmware, somebody has to hold the button on the side.
 [a program](bench-tests.md#over-usb) on Linux and a simulated controller, on 2027-01-01. Its 10
 tests passed, one with 37,440 frames in 20 seconds without a loss while 5,922 commands were
 answered. In 6 writes during which the port closed, the controller got everything. It wasn't
-tried with Revvia, on Windows or macOS, on a phone, or with a real controller. What follows is
-about version 2.0.
+tried on Windows or macOS, on a phone, or with a real controller, and this final build not
+with Revvia. What follows is about version 2.0.
 
 **Version 2 was tried with one real controller so far,** the one of a Metacycle, on
 2026-12-31, with Revvia in Chrome on Linux. Every setting that can be read over CAN was the
