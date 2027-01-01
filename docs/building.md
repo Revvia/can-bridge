@@ -3,8 +3,8 @@
 This is for building the firmware yourself. It needs a computer with Python and USB, and
 only the AtomS3-Lite.
 
-Only connect USB-C, with a normal, uncut cable, and never while the adapter is connected to a
-vehicle. This replaces the program that M5Stack installed.
+To install it, only connect USB-C, with a normal, uncut cable, and never while the adapter is
+connected to a vehicle. This replaces the program that M5Stack installed.
 
 Building needs
 [PlatformIO](https://platformio.org/). It was tested with version 6.1.18. Everything else

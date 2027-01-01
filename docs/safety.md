@@ -119,8 +119,8 @@ phone, and then the time is over, whatever failed before. Up to 8 phones are rem
 and they reconnect without the button. Outside the pairing time, no phone is added, and
 none can take the place of a known one. The exception is a pairing that began in time: it
 may finish up to 40 seconds later, so that there is time for the question on the phone.
-Only a paired phone with an encrypted connection can read anything or send commands.
-Others are disconnected after some seconds.
+Over Bluetooth, only a paired phone with an encrypted connection can read anything or send
+commands. Others are disconnected after some seconds.
 
 **A paired phone needs no press on the button to read or write** (decided on 2026-12-31).
 So a program on it can write settings whenever it is in range and the vehicle is on. Forget

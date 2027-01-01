@@ -54,7 +54,7 @@ struct Fixture {
     void connect() {
         // As in docs/protocol.md
         type("\r!H01020304461E\r");
-        TEST_ASSERT_EQUAL_STRING("\r!H01020304461E\r", output().c_str());
+        TEST_ASSERT_EQUAL_STRING("\r!G01020304BF7B\r", output().c_str());
     }
 };
 
@@ -119,8 +119,38 @@ void ignores_damaged_lines() {
     f.type(std::string(5000, 'F') + "!C01BE48\r");
     ClientLink::RawCommand command;
     TEST_ASSERT_FALSE(f.usb.takeCommand(command));
+    // Also when only the first part of it fits
+    f.type("!C01BE48" + std::string(5000, ' ') + "\r");
+    TEST_ASSERT_FALSE(f.usb.takeCommand(command));
+    const std::string longest(2 * (kMaxCommandSize + 1), '0');
+    f.type("!C" + longest + "2416" + "FF\r");
+    TEST_ASSERT_FALSE(f.usb.takeCommand(command));
     f.type("!C01BE48\r");
     TEST_ASSERT_TRUE(f.usb.takeCommand(command));
+    TEST_ASSERT_EQUAL_STRING("", f.output().c_str());
+}
+
+// A terminal can send back everything that it gets.
+void an_echo_is_no_client() {
+    Fixture f;
+    f.type("\r!H01020304461E\r");
+    const uint32_t client = f.usb.client();
+    const uint8_t data[kStatusSize] = {};
+
+    for (int i = 0; i < 5; i++) {
+        f.nowUs += kSecond;
+        f.usb.publishStatus(data);
+        f.usb.answer(data, 2);
+        f.usb.sendFrames(data, 20);
+        TEST_ASSERT_EQUAL_STRING("", f.type(f.output()).c_str());
+        TEST_ASSERT_EQUAL_UINT32(client, f.usb.client());
+    }
+
+    f.nowUs += 1;
+    f.type("");
+    TEST_ASSERT_EQUAL_UINT32(0, f.usb.client());
+    f.type("!KAFF9\r");
+    f.type(f.output());
     TEST_ASSERT_EQUAL_STRING("", f.output().c_str());
 }
 
@@ -187,7 +217,7 @@ void writes_only_what_fits() {
     TEST_ASSERT_FALSE(f.usb.sendFrames(status, kStatusSize));
     TEST_ASSERT_EQUAL_STRING("", f.output().c_str());
     f.type("");
-    TEST_ASSERT_EQUAL_STRING("\r!H01020304461E\r", f.output().c_str());
+    TEST_ASSERT_EQUAL_STRING("\r!G01020304BF7B\r", f.output().c_str());
 
     // Frames leave room for an answer with settings.
     uint8_t data[ClientLink::kMaxPacketSize] = {};
@@ -279,6 +309,7 @@ int main() {
     RUN_TEST(sends_what_bluetooth_sends);
     RUN_TEST(takes_one_command_at_a_time);
     RUN_TEST(ignores_damaged_lines);
+    RUN_TEST(an_echo_is_no_client);
     RUN_TEST(keeps_a_command_that_is_one_byte_too_long);
     RUN_TEST(ends_when_the_program_is_silent);
     RUN_TEST(says_goodbye);

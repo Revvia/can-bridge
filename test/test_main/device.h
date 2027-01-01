@@ -14,6 +14,8 @@
 struct FakePhone {
     // The number of the client, or 0
     uint32_t client = 0;
+    // The library's number for the connection
+    uint16_t connection = PairingGuard::kNoLink;
     std::deque<ClientLink::RawCommand> commands;
     std::vector<std::vector<uint8_t>> answers;
     std::vector<std::vector<uint8_t>> frames;
@@ -24,7 +26,12 @@ inline FakePhone phone;
 
 uint32_t PairingGuard::client() { return phone.client; }
 void PairingGuard::openWindow() { phone.client = 0; }
-bool PairingGuard::windowOpen() { return false; }
+bool PairingGuard::windowOpen() {
+    // Something that loop() calls each time
+    link_ = phone.connection;
+
+    return false;
+}
 bool PairingGuard::takePaired() { return false; }
 bool PairingGuard::deleteBonds() {
     phone.client = 0;

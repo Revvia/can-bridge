@@ -129,7 +129,7 @@ This is the large one on top. The small one on the side is reset.
 | Press | |
 | --- | --- |
 | Shorter than 3 seconds | Nothing |
-| 3 to 10 seconds, then release | One new phone can pair, for 60 seconds. Disconnects the phone or program that is connected. |
+| 3 to 10 seconds, then release | One new phone can pair, for 60 seconds. Disconnects the phone or program that is connected. Revvia on a computer connects again by itself, so disconnect it there first. |
 | 10 seconds | Forgets all phones. White means that none is left. |
 
 ## Commands

@@ -84,7 +84,7 @@ std::vector<Bytes> linesOf(char kind, const std::string &text) {
 void greet() {
     type("\r" + line('H', {1, 2, 3, 4}));
     run(10);
-    TEST_ASSERT_EQUAL(1, linesOf('H', output()).size());
+    TEST_ASSERT_EQUAL(1, linesOf('G', output()).size());
 }
 
 // The answers over USB to one command
@@ -129,6 +129,17 @@ void allow(const Bytes &permission) {
 Bytes settingsOf(const uint8_t *block) {
     return Bytes(block + kBlockStart, block + kBlockStart + kSettingsSize);
 }
+
+// Only the CAN hardware itself decides whether something can be sent.
+void expectSilent() {
+    run(20);
+    TEST_ASSERT_FALSE(gate.mayRead());
+    TEST_ASSERT_TRUE(can.stats().silent);
+    TEST_ASSERT_FALSE(can.stats().normalMode);
+}
+
+// What a client has to ask to record only the ID 7FF, which nothing sends
+const Bytes kFilter[] = {{0x08, 0}, {0x09, 0, 0xff, 7, 0, 0, 0xff, 7, 0, 0}, {0x0a, 1}};
 
 size_t count(const std::string &text, char wanted) {
     return std::count(text.begin(), text.end(), wanted);
@@ -189,7 +200,7 @@ void a_command_right_after_hello() {
     type("\r" + line('H', {1, 2, 3, 4}) + line('C', {0x04}) + line('C', {0x05}));
     run(20);
     const std::string text = output();
-    TEST_ASSERT_EQUAL(1, linesOf('H', text).size());
+    TEST_ASSERT_EQUAL(1, linesOf('G', text).size());
     TEST_ASSERT_EQUAL(2, linesOf('A', text).size());
 }
 
@@ -197,11 +208,13 @@ void nothing_goes_on_with_the_next_client() {
     greet();
     allow({0x06, 2, 0});
     ask({0x03, 0});
+    ask(kFilter[0]);
+    TEST_ASSERT_TRUE(can.stats().normalMode);
     type(line('B', {}));
-    run(10);
-    TEST_ASSERT_FALSE(gate.mayRead());
+    expectSilent();
     TEST_ASSERT_FALSE(stream.active());
     greet();
+    expectAnswer({0x89, 8}, ask(kFilter[1]));
     expectAnswer({0x90, 6}, ask({0x10}));
     // Also without a goodbye
     allow({0x06, 2, 0});
@@ -215,7 +228,7 @@ void ends_when_the_program_is_gone() {
     ask({0x03, 0});
     run(5100);
     TEST_ASSERT_EQUAL_UINT32(0, client);
-    TEST_ASSERT_FALSE(gate.mayRead());
+    expectSilent();
     TEST_ASSERT_FALSE(stream.active());
     hardware.sent.clear();
     output();
@@ -234,7 +247,30 @@ void the_button_ends_it() {
     run(100);
     TEST_ASSERT_TRUE(linesOf('X', output()).size() > 0);
     TEST_ASSERT_EQUAL_UINT32(0, client);
-    TEST_ASSERT_FALSE(gate.mayRead());
+    expectSilent();
+
+    // Somebody who connects while it is still held
+    buttonPressed = true;
+    run(4000);
+    greet();
+    keepAlive(7000);
+    buttonPressed = false;
+    TEST_ASSERT_EQUAL_UINT32(0, client);
+}
+
+// The rest goes on while somebody floods the port.
+void a_flood_does_not_hold_it_up() {
+    std::string flood;
+
+    for (int i = 0; i < 20000; i++) {
+        flood += "V\r";
+    }
+
+    type(flood);
+    loop();
+    TEST_ASSERT_GREATER_THAN(30000, Serial.input.size());
+    TEST_ASSERT_LESS_THAN(40000, Serial.input.size());
+    Serial.input.clear();
 }
 
 void records() {
@@ -370,6 +406,48 @@ void slcan_tells_about_problems() {
     type("F\r");
     run(100);
     TEST_ASSERT_NOT_EQUAL(std::string::npos, output().find("F08\r"));
+
+    // What passes while it is closed isn't lost.
+    type("C\r");
+    run(8000);
+    type("F\rO\rF\r");
+    run(20);
+    std::string text = output();
+    TEST_ASSERT_EQUAL_STRING("\rF00\r\r", text.substr(0, 6).c_str());
+    TEST_ASSERT_EQUAL(std::string::npos, text.find("F08"));
+    hardware.errors += 1;
+    run(300);
+    type("F\r");
+    run(20);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, output().find("F80\r"));
+}
+
+void slcan_has_times() {
+    type("Z1\rO\r");
+    run(300);
+    std::string text = output();
+    text.erase(0, 2);
+    const std::string first = text.substr(0, text.find('\r'));
+    TEST_ASSERT_EQUAL(1 + 3 + 1 + 2 * (first[4] - '0') + 4, first.size());
+    type("Z0\r");
+    run(20);
+    output();
+}
+
+// The light must not say that somebody is there.
+void slcan_notices_that_nobody_reads() {
+    type("O\r");
+    run(4000);
+    Serial.stuck = true;
+    run(4000);
+    TEST_ASSERT_LESS_THAN(kSlcanPatienceUs, now() - slcan.roomAtUs);
+    run(3000);
+    TEST_ASSERT_GREATER_THAN(kSlcanPatienceUs, now() - slcan.roomAtUs);
+    // It was only slow.
+    Serial.stuck = false;
+    Serial.unread = 0;
+    run(100);
+    TEST_ASSERT_LESS_THAN(1000000, now() - slcan.roomAtUs);
 }
 
 // The phone doesn't notice another program that only listens.
@@ -392,14 +470,49 @@ void slcan_next_to_bluetooth() {
 
 void slcan_ignores_an_old_filter() {
     greet();
-    // Only 7FF, which nothing sends
-    ask({0x08, 0});
-    ask({0x09, 0, 0xff, 7, 0, 0, 0xff, 7, 0, 0});
-    ask({0x0a, 1});
+
+    for (const Bytes &command : kFilter) {
+        ask(command);
+    }
+
     TEST_ASSERT_EQUAL_UINT8(1, can.stats().filterSize);
     type(line('B', {}) + "O\r");
     run(500);
     TEST_ASSERT_GREATER_THAN(100, count(output(), 't'));
+
+    // It keeps the one of a phone that is there.
+    phone.client = 7;
+
+    for (const Bytes &command : kFilter) {
+        expectPhoneAnswer(command, {static_cast<uint8_t>(command[0] | 0x80), 0});
+    }
+
+    type("C\rO\r");
+    run(20);
+    output();
+    run(500);
+    TEST_ASSERT_EQUAL(0, count(output(), 't'));
+    TEST_ASSERT_EQUAL_UINT8(1, can.stats().filterSize);
+    phone.client = 0;
+    run(500);
+    TEST_ASSERT_GREATER_THAN(100, count(output(), 't'));
+}
+
+// Only for a terminal
+void tells_the_number_of_the_connection() {
+    TEST_ASSERT_EQUAL(0, count(output(), '#'));
+    type("O\r");
+    phone.connection = 1;
+    run(100);
+    TEST_ASSERT_EQUAL(0, count(output(), '#'));
+    type("C\r");
+    output();
+    run(20);
+    TEST_ASSERT_EQUAL_STRING("\r# Bluetooth connection 1\r\n", output().c_str());
+    greet();
+    phone.connection = 0;
+    run(100);
+    TEST_ASSERT_EQUAL(0, count(output(), '#'));
 }
 
 void only_one_program_has_the_port() {
@@ -431,6 +544,7 @@ int main() {
     RUN_TEST(nothing_goes_on_with_the_next_client);
     RUN_TEST(ends_when_the_program_is_gone);
     RUN_TEST(the_button_ends_it);
+    RUN_TEST(a_flood_does_not_hold_it_up);
     RUN_TEST(records);
     RUN_TEST(reads_and_writes_settings);
     RUN_TEST(a_program_that_does_not_read);
@@ -438,8 +552,11 @@ int main() {
     RUN_TEST(slcan_never_sends);
     RUN_TEST(slcan_changes_the_bit_rate);
     RUN_TEST(slcan_tells_about_problems);
+    RUN_TEST(slcan_has_times);
+    RUN_TEST(slcan_notices_that_nobody_reads);
     RUN_TEST(slcan_next_to_bluetooth);
     RUN_TEST(slcan_ignores_an_old_filter);
+    RUN_TEST(tells_the_number_of_the_connection);
     RUN_TEST(only_one_program_has_the_port);
     return UNITY_END();
 }

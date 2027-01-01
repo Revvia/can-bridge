@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "settings_block.h"
+#include "version.h"
 
 namespace {
 
@@ -10,13 +11,19 @@ constexpr char kStart = '!';
 constexpr size_t kChecksumSize = 2;
 // Room that frames must leave for answers, the longest of which has the settings
 constexpr size_t kReserved = 512;
+// What a line has besides the content: see send()
+constexpr size_t kLineExtra = 3 + 2 * kChecksumSize + 1;
+static_assert(kReserved >= 2 * (kAnswerStart + kSettingsSize) + kLineExtra,
+              "An answer with settings must fit");
 
 // From a client
 constexpr char kHello = 'H';
 constexpr char kCommand = 'C';
-// Everything else is only a sign of life. Revvia sends "K" for that.
+constexpr char kStillHere = 'K';
 constexpr char kBye = 'B';
-// To the client. Hello is the same.
+// To the client. No letter is the same as one above, because a terminal can send back
+// what it gets. That must not keep a connection, or begin one.
+constexpr char kGreeting = 'G';
 constexpr char kAnswer = 'A';
 constexpr char kStatus = 'S';
 constexpr char kFrames = 'F';
@@ -126,6 +133,8 @@ void UsbLink::handle(uint64_t nowUs) {
         sayGone_ = false;
     } else if (kind == kBye) {
         forget();
+    } else if (kind != kCommand && kind != kStillHere) {
+        return;
     } else if (client_ == 0) {
         sayGone_ = true;
     } else if (kind == kCommand) {
@@ -144,7 +153,7 @@ void UsbLink::sendGreeting() {
         sayGone_ = false;
     }
 
-    if (greet_ && client_ != 0 && send(kHello, nonce_, kNonceSize)) {
+    if (greet_ && client_ != 0 && send(kGreeting, nonce_, kNonceSize)) {
         greet_ = false;
     }
 }
@@ -180,11 +189,12 @@ void UsbLink::publishStatus(const uint8_t (&data)[kStatusSize]) {
     }
 }
 
-// A line is written completely or not at all.
+// Writes a line completely or not at all. While no computer is connected, the driver throws
+// away the oldest, which the next client notices by the checksum.
 bool UsbLink::send(char kind, const uint8_t *data, size_t size, size_t reserved) {
-    static char line[3 + 2 * (kMaxPacketSize + kChecksumSize) + 1];
+    static char line[2 * kMaxPacketSize + kLineExtra];
     static uint8_t message[1 + kMaxPacketSize];
-    const size_t length = 3 + 2 * (size + kChecksumSize) + 1;
+    const size_t length = 2 * size + kLineExtra;
 
     if (size > kMaxPacketSize || port_.room() < length + reserved) {
         return false;

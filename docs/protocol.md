@@ -56,12 +56,12 @@ byte first. The content is the same as over Bluetooth:
 | --- | --- |
 | `H`, 4 bytes of your choice | Hello. Begins a connection, and ends the one before. |
 | `C`, command | [A command](#commands) |
-| `K` | Still there |
+| `K` | Still there. No other letter counts as that. |
 | `B` | Goodbye |
 
 | From the adapter | |
 | --- | --- |
-| `H`, your 4 bytes | The connection began. Ignore everything before this. |
+| `G`, your 4 bytes | The connection began. Ignore everything before this. |
 | `A`, answer | The answer to a command |
 | `S`, status | [The status](#status) |
 | `F`, frames | [A packet with frames](#frames) |
@@ -90,7 +90,8 @@ status, with bit `80` set, and every command of it gets result 17.
 ### With other CAN programs (slcan)
 
 Programs for serial CAN adapters, such as `slcand`, python-can and SavvyCAN, can record
-over USB. They use the text commands of the LAWICEL CANUSB:
+over USB. Only python-can was tried, with a simulated adapter. They use the text commands of the
+LAWICEL CANUSB:
 
 | Command | |
 | --- | --- |
@@ -98,8 +99,11 @@ over USB. They use the text commands of the LAWICEL CANUSB:
 | `O` or `L` | Open. **Both only listen.** |
 | `C` | Close |
 | `Z0`, `Z1` | Without or with times in the frames |
-| `F` | Problems since the last time: `08` frames were lost, `80` bus errors |
+| `F` | Problems since the last time, or since it was opened: `08` frames were lost, `80` bus errors |
 | `V`, `N` | Version and serial number. Every adapter has the same number. |
+
+Ignore everything that comes before the answer to `O`. It can be left from a program that
+ended without `C`. A filter of a phone that is connected also counts here.
 
 Everything else, also each command that sends a frame, gets the error byte `07` and does nothing.
 This works while a phone is connected, but not together with a connection that began with hello:

@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 
 #include "ble_link.h"
@@ -30,6 +31,9 @@ namespace {
 constexpr size_t kRingCapacity = 4096;
 constexpr uint64_t kStatusIntervalUs = 1000000;
 constexpr int kPacketsPerLoop = 3;
+constexpr int kUsbBytesPerLoop = 1024;
+// When nobody took a frame for so long, the other program on USB is probably gone.
+constexpr uint64_t kSlcanPatienceUs = 5000000;
 
 using Press = Button::Press;
 
@@ -44,7 +48,11 @@ BleLink ble;
 
 class : public UsbPort {
 public:
-    int read() override { return Serial.read(); }
+    // How many more bytes this round of loop() takes. A program that floods the port must
+    // not hold up the rest.
+    int budget = 0;
+
+    int read() override { return budget-- > 0 ? Serial.read() : -1; }
     size_t room() override { return Serial.availableForWrite(); }
     void write(const char *data, size_t size) override {
         Serial.write(data, size);
@@ -63,6 +71,19 @@ struct {
     bool open = false;
     bool withTime = false;
     FrameCursor cursor{ring};
+    // When there was room for a frame
+    uint64_t roomAtUs = 0;
+    // What F said last
+    LossReport overtaken;
+    LossReport lostInDriver;
+    LossReport busErrors;
+
+    // Begins with the next frame, and without losses. Call it with the lock.
+    void skip() {
+        cursor.skipToEnd();
+        cursor.resetLost();
+        overtaken = LossReport();
+    }
 } slcan;
 
 Button button;
@@ -155,8 +176,7 @@ CommandResult execute(const Command &command) {
             std::lock_guard<std::mutex> guard(can.mutex());
             stream.reset();
             // It was asked for, so nothing of it is lost.
-            slcan.cursor.skipToEnd();
-            slcan.cursor.resetLost();
+            slcan.skip();
 
             return CommandResult::Ok;
         }
@@ -220,31 +240,40 @@ void sendControllerAnswer() {
 // Whoever came first uses the adapter until the connection ends. Nothing that one client
 // began goes on with the next one. Returns true when somebody came or left.
 bool noticeClients() {
-    static uint32_t known[2] = {};
+    static uint32_t known[std::size(links)] = {};
     bool changed = false;
 
-    for (size_t i = 0; i < 2; i++) {
+    for (size_t i = 0; i < std::size(links); i++) {
         const uint32_t current = links[i]->client();
         changed = changed || current != known[i];
         known[i] = current;
     }
 
-    if (client != 0 && (known[0] == client || known[1] == client)) {
+    if (active != nullptr && active->client() == client) {
         return changed;
     }
 
-    const size_t first = known[0] != 0 ? 0 : 1;
-
-    if (known[first] == client) {
-        return changed;
+    if (active == nullptr && !changed) {
+        return false;
     }
 
-    client = known[first];
-    active = client != 0 ? links[first] : nullptr;
+    client = 0;
+    active = nullptr;
+
+    for (size_t i = 0; i < std::size(links) && client == 0; i++) {
+        client = known[i];
+        active = client != 0 ? links[i] : nullptr;
+    }
+
     closeGate();
     gate.setClient(client);
     stream.stop();
     filterDraft.cancel();
+
+    // The other program didn't ask for the filter that is left.
+    if (client == 0 && slcan.open) {
+        can.setFilter(IdFilter());
+    }
 
     return true;
 }
@@ -308,35 +337,41 @@ void sendFrames() {
     }
 }
 
-// The problems since the last question
+// The problems since the last question, or since it was opened
 uint8_t slcanFlags(const CanStats &stats) {
-    static LossReport losses;
-    static LossReport errors;
-    uint32_t lost = stats.lost;
+    uint32_t overtaken;
 
     {
         std::lock_guard<std::mutex> guard(can.mutex());
-        slcan.cursor.catchUp();
-        lost += slcan.cursor.lost();
+
+        if (slcan.open) {
+            slcan.cursor.catchUp();
+        }
+
+        overtaken = slcan.cursor.lost();
     }
 
-    const uint8_t flags = (losses.pending(lost) > 0 ? kSlcanLost : 0) |
-                          (errors.pending(stats.busErrors) > 0 ? kSlcanBusError : 0);
-    losses.reported(lost);
-    errors.reported(stats.busErrors);
+    const bool lost = slcan.overtaken.pending(overtaken) > 0 ||
+                      slcan.lostInDriver.pending(stats.lost) > 0;
+    const bool errors = slcan.busErrors.pending(stats.busErrors) > 0;
+    slcan.overtaken.reported(overtaken);
+    slcan.lostInDriver.reported(stats.lost);
+    slcan.busErrors.reported(stats.busErrors);
 
-    return flags;
+    return (lost ? kSlcanLost : 0) | (errors ? kSlcanBusError : 0);
 }
 
-void openSlcan() {
+void openSlcan(const CanStats &stats) {
     // One that a client left would hide frames.
     if (client == 0) {
         can.setFilter(IdFilter());
     }
 
     std::lock_guard<std::mutex> guard(can.mutex());
-    slcan.cursor.skipToEnd();
-    slcan.cursor.resetLost();
+    slcan.skip();
+    slcan.lostInDriver.reported(stats.lost);
+    slcan.busErrors.reported(stats.busErrors);
+    slcan.roomAtUs = now();
     slcan.open = true;
 }
 
@@ -361,14 +396,14 @@ bool executeSlcan(const SlcanCommand &command, char (&answer)[8]) {
         case Kind::SetBitrate:
             return !slcan.open && setSlcanBitrate(command.bitrateKbit, stats);
         case Kind::Open:
-            openSlcan();
+            openSlcan(stats);
             return true;
         case Kind::Close:
             slcan.open = false;
             return true;
         case Kind::Version:
-            // The hardware, and the first two numbers of the firmware
-            snprintf(answer, sizeof(answer), "V10%u%u", kVersion.firmware[0],
+            // The hardware, and the first two numbers of the firmware. Each has one digit.
+            snprintf(answer, sizeof(answer), "V10%X%X", kVersion.firmware[0],
                      kVersion.firmware[1]);
             return true;
         case Kind::SerialNumber:
@@ -392,6 +427,8 @@ bool hasRoomForLine() {
 }
 
 void handleUsb(uint64_t nowUs) {
+    usbPort.budget = kUsbBytesPerLoop;
+
     while (const char *line = usb.takeLine(nowUs)) {
         const SlcanCommand command = parseSlcan(line);
 
@@ -437,7 +474,11 @@ void printConnection() {
 }
 
 // Writes only what fits, so that this never waits.
-void printFrames() {
+void printFrames(uint64_t nowUs) {
+    if (hasRoomForLine()) {
+        slcan.roomAtUs = nowUs;
+    }
+
     while (slcan.open && hasRoomForLine()) {
         CanFrame frame;
 
@@ -472,7 +513,9 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
         led.paired(nowUs);
     }
 
-    led.setConnected(client != 0 || (slcan.open && Serial));
+    const bool isRead =
+        slcan.open && Serial && nowUs - slcan.roomAtUs < kSlcanPatienceUs;
+    led.setConnected(client != 0 || isRead);
     // Already while the button is held, to show that it was long enough
     led.setPairing(button.heldLong() || ble.pairingOpen());
     led.setMayWrite(gate.mayWrite(nowUs));
@@ -592,7 +635,7 @@ void loop() {
 
     sendFrames();
     printConnection();
-    printFrames();
+    printFrames(nowUs);
     updateLed(stats, nowUs);
 
     // After a command it waits a moment for the new bit rate, so that it isn't old.

@@ -48,7 +48,7 @@ Connect the adapter to the computer with a normal, uncut data cable, on the bus 
 25. **Record** as in test 15, also with unplugging.
 26. **One at a time:** connect a paired phone during this. Revvia on the phone says that the adapter is in use. Stop on the computer: the phone can connect.
 27. **Close the tab without stopping.** After at most 5 seconds, the light goes back to the slow pulse.
-28. **Another program:** record with [python-can](recording.md#over-usb). Sending with it does nothing, and the bus stays silent.
-29. **Settings:** do tests 19 to 23 again with "USB Adapter" in Revvia.
+28. **Another program:** record with [python-can](recording.md#over-usb), and with SavvyCAN or `slcand` if you have them. Sending with it does nothing, and the bus stays silent.
+29. **Settings:** do tests 19 to 23 again with "USB Adapter" in Revvia, and once on a phone with a USB-C cable. In test 22, also close the tab during a write.
 
 Only then use it with [a vehicle](../README.md#connect-it-to-a-can-bus), parked. Read first, and compare the settings with those from another adapter before the first write.
