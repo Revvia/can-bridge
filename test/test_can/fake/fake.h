@@ -67,6 +67,8 @@ struct FakeHardware {
     bool started = false;
     // Whether another device confirms what this one sends
     bool confirms = true;
+    // In the driver, because nobody confirmed them
+    uint32_t unconfirmed = 0;
     // What the controller on the bus does with a frame that was sent
     void (*onSent)(const twai_message_t &) = nullptr;
 };
@@ -154,6 +156,12 @@ inline int xQueueReceive(QueueHandle_t queue, void *item, TickType_t) {
 
     return pdTRUE;
 }
+inline int xQueueReset(QueueHandle_t queue) {
+    queue->items.clear();
+
+    return pdTRUE;
+}
+inline uint32_t uxQueueMessagesWaiting(QueueHandle_t queue) { return queue->items.size(); }
 inline void vTaskDelay(TickType_t ms) { hardware.nowUs += ms * 1000; }
 inline void xTaskCreatePinnedToCore(void (*)(void *), const char *, int, void *,
                                     int, void *, int) {}
@@ -199,6 +207,10 @@ inline uint32_t twai_ll_get_and_clear_intrs(twai_dev_t *) { return 0; }
 struct twai_timing_config_t {
     int kbit;
 };
+#define TWAI_TIMING_CONFIG_10KBITS() {10}
+#define TWAI_TIMING_CONFIG_20KBITS() {20}
+#define TWAI_TIMING_CONFIG_50KBITS() {50}
+#define TWAI_TIMING_CONFIG_100KBITS() {100}
 #define TWAI_TIMING_CONFIG_125KBITS() {125}
 #define TWAI_TIMING_CONFIG_250KBITS() {250}
 #define TWAI_TIMING_CONFIG_500KBITS() {500}
@@ -219,6 +231,7 @@ constexpr uint32_t TWAI_ALERT_TX_SUCCESS = 2;
 enum { TWAI_STATE_STOPPED, TWAI_STATE_RUNNING, TWAI_STATE_BUS_OFF };
 struct twai_status_info_t {
     int state;
+    uint32_t msgs_to_tx;
     uint32_t rx_missed_count;
     uint32_t rx_overrun_count;
     uint32_t bus_error_count;
@@ -242,6 +255,7 @@ inline esp_err_t twai_driver_install(const twai_general_config_t *general,
     hardware.missed = 0;
     hardware.overrun = 0;
     hardware.busOff = false;
+    hardware.unconfirmed = 0;
     hardware.transmitQueue = general->tx_queue_len;
     hardware.inReset = true;
     // As if something was left over from before
@@ -277,6 +291,7 @@ inline esp_err_t twai_stop() {
     }
 
     hardware.started = false;
+    hardware.unconfirmed = 0;
 
     return ESP_OK;
 }
@@ -311,11 +326,13 @@ inline esp_err_t twai_receive(twai_message_t *message, TickType_t wait) {
 }
 inline esp_err_t twai_transmit(const twai_message_t *message, TickType_t) {
     if (hardware.refusesFrames || !hardware.controllerDrivesBus ||
-        hardware.mode != TWAI_MODE_NORMAL) {
+        hardware.mode != TWAI_MODE_NORMAL || hardware.busOff ||
+        hardware.unconfirmed > hardware.transmitQueue) {
         return ESP_FAIL;
     }
 
     hardware.sent.push_back(*message);
+    hardware.unconfirmed += hardware.confirms ? 0 : 1;
 
     if (hardware.confirms) {
         hardware.alerts |= TWAI_ALERT_TX_SUCCESS;
@@ -336,6 +353,7 @@ inline esp_err_t twai_read_alerts(uint32_t *alerts, TickType_t) {
 inline esp_err_t twai_get_status_info(twai_status_info_t *info) {
     *info = {};
     info->state = hardware.busOff ? TWAI_STATE_BUS_OFF : TWAI_STATE_RUNNING;
+    info->msgs_to_tx = hardware.unconfirmed;
     info->bus_error_count = hardware.errors;
     info->rx_missed_count = hardware.missed;
     info->rx_overrun_count = hardware.overrun;

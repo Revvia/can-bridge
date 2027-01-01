@@ -23,8 +23,10 @@ struct CanFrame {
     bool remote : 1;
     // True for a frame that this device sent itself.
     bool sent : 1;
+    // True when another program on USB sent it, which doesn't want to see it again
+    bool fromSlcan : 1;
 
-    CanFrame() : extended(false), remote(false), sent(false) {}
+    CanFrame() : extended(false), remote(false), sent(false), fromSlcan(false) {}
 
     // The number of bytes in data that are meaningful
     uint8_t dataLength() const {

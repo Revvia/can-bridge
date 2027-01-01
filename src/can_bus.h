@@ -88,6 +88,13 @@ public:
     bool ask(const ControllerRequest &request);
     bool takeAnswer(ControllerAnswer &answer);
 
+    // For programs that may send whatever they like, as with other CAN adapters. While this
+    // is on, the bus is open normally, at any bit rate and without a proof for it. What
+    // still waits when it is turned off gets a moment to go out.
+    void allowAnyFrame(bool allowed);
+    // Returns false when that isn't allowed, or when too many frames wait.
+    bool send(const CanFrame &frame);
+
     // What the task does again and again. Public for the tests.
     void step();
 
@@ -97,29 +104,47 @@ private:
         uint16_t bitrateKbit;
     };
 
+    enum class Mode : uint8_t {
+        Silent,
+        // Only ControllerTalk sends.
+        Controller,
+        // Only send() sends.
+        AnyFrame,
+    };
+
+    // In the driver, and before it
+    static constexpr uint32_t kDriverQueue = 32;
+    static constexpr uint32_t kOutbox = 256;
+
     static void run(void *self);
     bool requestRate(const Request &request);
-    bool mayBeNormal(uint64_t nowUs);
+    Mode wantedMode(uint64_t nowUs);
     bool handleRequests(uint64_t nowUs);
     void talk(uint64_t nowUs);
     void transmit(const uint8_t (&data)[8]);
+    void sendWaiting();
     void checkSent();
+    void countSent();
     void receive();
     void checkDriver(uint64_t nowUs);
     void countProblems(const twai_status_info_t &info);
     void detect(uint64_t nowUs);
-    bool open(bool normal);
+    bool open(Mode mode);
     void close(BusState reason);
     void record(CanFrame frame, bool sent);
 
     FrameRing &ring_;
     QueueHandle_t requests_ = nullptr;
+    QueueHandle_t outbox_ = nullptr;
 
     // Shared, protected by mutex_
     std::mutex mutex_;
     CanStats stats_;
     bool sendingAllowed_ = false;
     uint64_t writeUntilUs_ = 0;
+    bool anyFrameAllowed_ = false;
+    // What waits may still go out until then.
+    uint64_t anyFrameUntilUs_ = 0;
     // A waiting request has to end.
     bool cancel_ = false;
     IdFilter filter_;
@@ -137,9 +162,13 @@ private:
     RateProof proof_;
     uint16_t bitrateKbit_ = kDefaultBitrateKbit;
     bool open_ = false;
-    bool normal_ = false;
+    Mode mode_ = Mode::Silent;
     bool sending_ = false;
     CanFrame sendingFrame_;
+    // Given to the driver in AnyFrame, the oldest first
+    CanFrame inDriver_[kDriverQueue];
+    uint32_t firstInDriver_ = 0;
+    uint32_t countInDriver_ = 0;
     uint64_t retryAtUs_ = 0;
     uint32_t receivedHere_ = 0;
     // The driver's counters, which start again each time it is opened

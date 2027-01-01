@@ -4,6 +4,63 @@
 #include <cstdio>
 #include <cstring>
 
+namespace {
+
+// Exactly this many digits. Returns false when one of them isn't a digit.
+bool readHex(const char *text, size_t digits, uint32_t &value) {
+    value = 0;
+
+    for (size_t i = 0; i < digits; i++) {
+        const char c = text[i];
+        uint32_t digit;
+
+        if (c >= '0' && c <= '9') {
+            digit = c - '0';
+        } else if (c >= 'A' && c <= 'F') {
+            digit = c - 'A' + 10;
+        } else if (c >= 'a' && c <= 'f') {
+            digit = c - 'a' + 10;
+        } else {
+            return false;
+        }
+
+        value = value << 4 | digit;
+    }
+
+    return true;
+}
+
+bool parseFrame(const char *line, CanFrame &frame) {
+    frame.extended = line[0] == 'T' || line[0] == 'R';
+    frame.remote = line[0] == 'r' || line[0] == 'R';
+    const size_t idDigits = frame.extended ? 8 : 3;
+    const char *length = line + 1 + idDigits;
+    uint32_t dlc;
+
+    // readHex() stops at the end of the line.
+    if (!readHex(line + 1, idDigits, frame.id) || !readHex(length, 1, dlc) ||
+        frame.id > (frame.extended ? 0x1FFFFFFFu : 0x7FFu) || dlc > 8) {
+        return false;
+    }
+
+    frame.dlc = static_cast<uint8_t>(dlc);
+    const char *data = length + 1;
+
+    for (uint8_t i = 0; i < frame.dataLength(); i++, data += 2) {
+        uint32_t value;
+
+        if (!readHex(data, 2, value)) {
+            return false;
+        }
+
+        frame.data[i] = static_cast<uint8_t>(value);
+    }
+
+    return *data == '\0';
+}
+
+}  // namespace
+
 SlcanCommand parseSlcan(const char *line) {
     using Kind = SlcanCommand::Kind;
     SlcanCommand command;
@@ -11,10 +68,11 @@ SlcanCommand parseSlcan(const char *line) {
 
     if (length == 1) {
         switch (line[0]) {
-            // Many programs only know "O". It listens like "L": see docs/safety.md.
             case 'O':
-            case 'L':
                 command.kind = Kind::Open;
+                break;
+            case 'L':
+                command.kind = Kind::Listen;
                 break;
             case 'C':
                 command.kind = Kind::Close;
@@ -30,6 +88,18 @@ SlcanCommand parseSlcan(const char *line) {
         }
     } else if (length == 2 && line[0] == 'S') {
         switch (line[1]) {
+            case '0':
+                command.bitrateKbit = 10;
+                break;
+            case '1':
+                command.bitrateKbit = 20;
+                break;
+            case '2':
+                command.bitrateKbit = 50;
+                break;
+            case '3':
+                command.bitrateKbit = 100;
+                break;
             case '4':
                 command.bitrateKbit = 125;
                 break;
@@ -39,14 +109,19 @@ SlcanCommand parseSlcan(const char *line) {
             case '6':
                 command.bitrateKbit = 500;
                 break;
+            // Without '7': some programs mean 750 kbit/s with it, and others 800.
             case '8':
                 command.bitrateKbit = 1000;
         }
 
         command.kind = command.bitrateKbit > 0 ? Kind::SetBitrate : Kind::Unknown;
-    } else if (length == 2 && line[0] == 'Z' && (line[1] == '0' || line[1] == '1')) {
-        command.kind = Kind::Timestamps;
+    } else if (length == 2 && (line[0] == 'Z' || line[0] == 'M') &&
+               (line[1] == '0' || line[1] == '1')) {
+        command.kind = line[0] == 'Z' ? Kind::Timestamps : Kind::SetSilent;
         command.on = line[1] == '1';
+    } else if (length > 2 && strchr("tTrR", line[0]) != nullptr &&
+               parseFrame(line, command.frame)) {
+        command.kind = Kind::Send;
     }
 
     return command;

@@ -157,9 +157,10 @@ void setUp() {
 
     computer = FakeComputer();
     // Everybody left.
-    type("\rC\r" + line('B', {}));
+    type("\rC\rM0\r" + line('B', {}));
     phone = FakePhone();
     hardware.traffic = true;
+    hardware.confirms = true;
     hardware.busKbit = 250;
     controller = FakeController();
     run(100);
@@ -345,7 +346,7 @@ void slcan_listens() {
     TEST_ASSERT_EQUAL_STRING("\r", output().c_str());
     type("V\rN\rS5\rO\r");
     run(10);
-    TEST_ASSERT_EQUAL_STRING("V1021\rNRCB1\r\r\r", output().substr(0, 14).c_str());
+    TEST_ASSERT_EQUAL_STRING("V1022\rNRCB1\r\r\r", output().substr(0, 14).c_str());
     run(1000);
     const std::string frames = output();
     TEST_ASSERT_GREATER_THAN(100, count(frames, 't'));
@@ -358,21 +359,150 @@ void slcan_listens() {
     TEST_ASSERT_EQUAL_STRING("", output().c_str());
 }
 
-void slcan_never_sends() {
-    type("O\r");
-    run(3000);
+// Each way to open it only for listening
+void slcan_can_be_silent() {
+    for (const char *open : {"L\r", "M1\rO\r"}) {
+        type(open);
+        run(3000);
+        // Sent by others meanwhile
+        TEST_ASSERT_GREATER_THAN(100, count(output(), 't'));
 
-    for (const char *text : {"t3FF80A00000000000000\r", "T000003FF0\r", "r3FF0\r",
-                             "R000003FF0\r", "s00\r", "M0000\r"}) {
+        for (const char *text : {"t3FF80A00000000000000\r", "T000003FF0\r", "r3FF0\r"}) {
+            type(text);
+            run(50);
+            TEST_ASSERT_EQUAL_MESSAGE(1, count(output(), '\a'), text);
+        }
+
+        TEST_ASSERT_TRUE(can.stats().silent);
+        type("C\r");
+        run(20);
         output();
-        type(text);
-        run(50);
-        TEST_ASSERT_EQUAL_MESSAGE(1, count(output(), '\a'), text);
     }
 
     TEST_ASSERT_EQUAL(0, hardware.sent.size());
     TEST_ASSERT_FALSE(hardware.pulledLow);
+    // Only while it is closed
+    type("O\rM0\r");
+    run(20);
+    TEST_ASSERT_EQUAL(1, count(output(), '\a'));
+    type("C\rM0\rO\r");
+    run(20);
+    TEST_ASSERT_TRUE(can.stats().normalMode);
+}
+
+// At any bit rate, and on a bus where nobody else sends
+void slcan_sends_any_frame() {
+    hardware.traffic = false;
+    hardware.busKbit = 500;
+    const uint32_t sentBefore = can.stats().sent;
+    type("t1230\r");
+    run(20);
+    TEST_ASSERT_EQUAL_STRING("\a", output().c_str());
+    // All at once, as programs do that don't wait for answers
+    type("S6\rO\rt7FF3AABBCC\rT1ABCDEF01FF\rr0104\rR000000010\rt12\r");
+    run(50);
+    // Maybe followed by what the controller says to that
+    TEST_ASSERT_EQUAL_STRING("\r\rz\rZ\rz\rZ\r\a", output().substr(0, 11).c_str());
+    TEST_ASSERT_EQUAL(4, hardware.sent.size());
+    TEST_ASSERT_EQUAL_HEX32(0x7ff, hardware.sent[0].identifier);
+    TEST_ASSERT_EQUAL(3, hardware.sent[0].data_length_code);
+    TEST_ASSERT_EQUAL_HEX8(0xcc, hardware.sent[0].data[2]);
+    TEST_ASSERT_FALSE(hardware.sent[0].extd || hardware.sent[0].rtr);
+    TEST_ASSERT_TRUE(hardware.sent[1].extd);
+    TEST_ASSERT_TRUE(hardware.sent[2].rtr);
+    TEST_ASSERT_TRUE(hardware.sent[3].extd && hardware.sent[3].rtr);
+    TEST_ASSERT_EQUAL(500, hardware.kbit);
+    TEST_ASSERT_EQUAL_UINT32(sentBefore + 4, can.stats().sent);
+    type("C\r");
+    run(20);
     TEST_ASSERT_TRUE(can.stats().silent);
+}
+
+// A program may end right after its last frame.
+void slcan_sends_the_last_frames() {
+    type("O\r");
+    run(50);
+
+    for (int i = 0; i < 20; i++) {
+        type("t1230\r");
+    }
+
+    type("C\r");
+    run(50);
+    TEST_ASSERT_EQUAL(20, hardware.sent.size());
+    TEST_ASSERT_TRUE(can.stats().silent);
+}
+
+void slcan_says_when_too_much_waits() {
+    hardware.traffic = false;
+    hardware.confirms = false;
+    const uint32_t sentBefore = can.stats().sent;
+    type("O\r");
+    run(50);
+    output();
+
+    for (int i = 0; i < 400; i++) {
+        type("t1230\r");
+    }
+
+    run(200);
+    const std::string text = output();
+    TEST_ASSERT_EQUAL(32 + 256, count(text, 'z'));
+    TEST_ASSERT_EQUAL(400 - 32 - 256, count(text, '\a'));
+    type("F\rF\r");
+    run(20);
+    TEST_ASSERT_EQUAL_STRING("F02\rF00\r", output().c_str());
+    TEST_ASSERT_EQUAL_UINT32(sentBefore, can.stats().sent);
+    // It can always be ended, and nothing of it is left for the next one.
+    type("C\r");
+    run(200);
+    TEST_ASSERT_TRUE(can.stats().silent);
+    hardware.confirms = true;
+    hardware.sent.clear();
+    type("O\r");
+    run(100);
+    TEST_ASSERT_EQUAL(0, hardware.sent.size());
+}
+
+// Like a phone and a client on USB, whoever came first
+void slcan_that_sends_uses_the_adapter() {
+    type("O\r");
+    run(50);
+    phone.client = 7;
+    expectPhoneAnswer({0x01}, {0x81, 17});
+    type("t1230\r");
+    run(20);
+    TEST_ASSERT_EQUAL(1, hardware.sent.size());
+    // Only listening leaves it to the phone.
+    type("C\rL\r");
+    run(50);
+    expectPhoneAnswer({0x07}, {0x87, 0});
+    // The phone keeps it.
+    type("C\rO\r");
+    run(50);
+    output();
+    type("t1230\r");
+    run(50);
+    TEST_ASSERT_EQUAL(1, count(output(), '\a'));
+    TEST_ASSERT_TRUE(can.stats().silent);
+    phone.client = 0;
+    run(50);
+    type("t1230\r");
+    run(50);
+    TEST_ASSERT_EQUAL(2, hardware.sent.size());
+
+    // A program that is gone or hangs doesn't.
+    computer.isOpen = false;
+    run(50);
+    TEST_ASSERT_TRUE(can.stats().silent);
+    computer.isOpen = true;
+    run(50);
+    TEST_ASSERT_TRUE(can.stats().normalMode);
+    computer.stuck = true;
+    run(9000);
+    TEST_ASSERT_TRUE(can.stats().silent);
+    phone.client = 8;
+    expectPhoneAnswer({0x07}, {0x87, 0});
 }
 
 void slcan_changes_the_bit_rate() {
@@ -489,6 +619,8 @@ void slcan_ignores_an_old_filter() {
     TEST_ASSERT_GREATER_THAN(100, count(output(), 't'));
 
     // It keeps the one of a phone that is there.
+    type("C\r");
+    run(20);
     phone.client = 7;
 
     for (const Bytes &command : kFilter) {
@@ -569,7 +701,11 @@ int main() {
     RUN_TEST(reads_and_writes_settings);
     RUN_TEST(a_program_that_does_not_read);
     RUN_TEST(slcan_listens);
-    RUN_TEST(slcan_never_sends);
+    RUN_TEST(slcan_can_be_silent);
+    RUN_TEST(slcan_sends_any_frame);
+    RUN_TEST(slcan_sends_the_last_frames);
+    RUN_TEST(slcan_says_when_too_much_waits);
+    RUN_TEST(slcan_that_sends_uses_the_adapter);
     RUN_TEST(slcan_changes_the_bit_rate);
     RUN_TEST(slcan_tells_about_problems);
     RUN_TEST(slcan_has_times);

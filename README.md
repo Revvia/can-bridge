@@ -8,7 +8,9 @@ yourself, in a few minutes and **without soldering**. It works with
 - **Record** everything that is on the CAN bus. It can find the bit rate by itself, record
   only chosen IDs, and it counts everything that got lost.
 - **Read and write the settings of a Votol controller,** and see its live values.
-- **It sends nothing by itself.** For a recording, it only listens. It asks the controller only
+- **Use other CAN programs** over USB, such as python-can, SavvyCAN or Linux's `slcand`. They can
+  record and send any frame, [as with other USB CAN adapters](docs/protocol.md#with-other-can-programs-slcan).
+- **It sends nothing by itself.** For a recording with Revvia, it only listens. It asks the controller only
   when a paired phone or a program over USB wants that, for example because you opened the settings in Revvia.
 
 The vehicle can be anything that has a CAN bus: a motorcycle, a scooter, a go-kart or

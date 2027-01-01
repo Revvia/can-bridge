@@ -42,9 +42,14 @@ connected. Receiving works as before. Then it can't read or write settings.
 
 ## Sending
 
-Version 2 sends nothing by itself. It can only send
+The adapter sends nothing by itself.
+
+**Programs for other CAN adapters** (slcan, over USB) can send any frame at any bit rate, like
+with every other adapter. Nothing below holds them back. See [the commands](protocol.md#with-other-can-programs-slcan).
+
+**Revvia, and every program with [the adapter's own commands](protocol.md#commands),** can only send
 [the messages for a Votol controller](controller.md) that read and write its settings, read
-live values and restart it. A program can't send a frame of its choice, and there is no
+live values and restart it. It can't send a frame of its choice, and there is no
 remote control, no storing of a calibration and no firmware update. It needs all of this:
 
 - a phone that is paired, with an encrypted connection, or [a program over USB](#usb)
@@ -153,13 +158,14 @@ What remains:
 ## USB
 
 **Whoever has the USB cable needs no pairing:** every program on that computer that may use serial
-ports can read and write settings. It needs the same commands as a phone for that. A
-web page has to ask first. While a phone uses the adapter, a program over USB can only listen,
-and the other way around.
+ports can read and write settings with the same commands as a phone, or send any frame like
+with other CAN adapters. A web page has to ask first. While a phone uses the adapter, a program
+over USB can only listen, and the other way around.
 
 USB doesn't always say when a program is gone. After 5 seconds of silence, the adapter ends the
-connection and what it allowed. Programs for other CAN adapters (slcan) can only listen: the
-adapter refuses every frame that they want to send.
+connection and what it allowed. With a program for other CAN adapters (slcan), it only listens
+again when the program closes the port, or doesn't read for 5 seconds. When the port is opened
+again without an end before, it goes on as that program left it.
 
 Once the adapter has started, no program can restart it over USB, by opening the port or with
 signals. For a new firmware, somebody has to hold the button on the side.

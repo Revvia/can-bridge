@@ -38,12 +38,13 @@ also has the settings of a controller, each time counts as one damaged value.
 
 ## Over USB
 
-Programs for serial CAN adapters can record through the USB-C port, with a normal data cable. The
-adapter only listens then. For example with [can-utils](https://github.com/linux-can/can-utils)
+Programs for serial CAN adapters can record through the USB-C port, with a normal data cable.
+These commands let the adapter only listen, so a wrong bit rate disturbs nothing. To also send
+with the program, see below. For example with [can-utils](https://github.com/linux-can/can-utils)
 on Linux, at 250 kbit/s (`-s5`):
 
 ```sh
-sudo slcand -o -c -s5 /dev/ttyACM0 can0
+sudo slcand -l -c -s5 /dev/ttyACM0 can0
 sudo ip link set can0 up
 candump -l can0
 ```
@@ -51,8 +52,11 @@ candump -l can0
 Or with [python-can](https://python-can.readthedocs.io/):
 
 ```sh
-python3 -m can.logger -i slcan -c /dev/ttyACM0 -b 250000 -f recording.log
+python3 -m can.logger -i slcan -c /dev/ttyACM0 -b 250000 --listen-only=True -f recording.log
 ```
+
+**To also send,** use `-o` in place of `-l`, or leave out `--listen-only=True`. Check the bit
+rate first.
 
 If the last program crashed, the recording can begin with a frame or two from before. To avoid
 that, unplug the adapter and plug it in again first.

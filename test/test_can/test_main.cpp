@@ -240,6 +240,113 @@ void a_search_never_sends() {
     TEST_ASSERT_FALSE(f.drove);
 }
 
+void sends_any_frame_when_that_is_allowed() {
+    Fixture f;
+    hardware.traffic = false;
+    hardware.onSent = nullptr;
+    CanFrame frame;
+    frame.id = 0x12345;
+    frame.extended = true;
+    frame.fromSlcan = true;
+    TEST_ASSERT_FALSE(f.can.send(frame));
+    f.can.allowAnyFrame(true);
+
+    for (uint8_t i = 0; i < 60; i++) {
+        frame.data[0] = i;
+        frame.dlc = 1;
+        TEST_ASSERT_TRUE(f.can.send(frame));
+    }
+
+    f.run(20000);
+    TEST_ASSERT_TRUE(f.can.stats().normalMode);
+    TEST_ASSERT_EQUAL(60, hardware.sent.size());
+    TEST_ASSERT_EQUAL(60, f.can.stats().sent);
+
+    for (uint8_t i = 0; i < 60; i++) {
+        TEST_ASSERT_EQUAL_UINT8(i, hardware.sent[i].data[0]);
+        const CanFrame &recorded = f.ring.at(f.ring.oldest() + i);
+        TEST_ASSERT_EQUAL_UINT8(i, recorded.data[0]);
+        TEST_ASSERT_TRUE(recorded.sent && recorded.fromSlcan);
+    }
+
+    // The controller's rules still hold after it.
+    f.can.allowAnyFrame(false);
+    f.drove = false;
+    f.allow();
+    f.run(2000);
+    f.drove = false;
+    f.run(kSecond);
+    TEST_ASSERT_FALSE(f.drove);
+}
+
+// Frames that nobody confirms are only recorded once somebody does.
+void records_only_what_was_sent() {
+    Fixture f;
+    hardware.traffic = false;
+    hardware.confirms = false;
+    f.can.allowAnyFrame(true);
+
+    for (uint8_t i = 0; i < 3; i++) {
+        CanFrame frame;
+        frame.id = i;
+        TEST_ASSERT_TRUE(f.can.send(frame));
+    }
+
+    f.run(kSecond);
+    TEST_ASSERT_EQUAL(3, hardware.unconfirmed);
+    TEST_ASSERT_EQUAL(0, f.can.stats().sent);
+    hardware.unconfirmed = 1;
+    f.run(10000);
+    TEST_ASSERT_EQUAL(2, f.can.stats().sent);
+    TEST_ASSERT_EQUAL_HEX32(1, f.ring.at(f.ring.oldest() + 1).id);
+    // What was never sent isn't recorded when it closes.
+    f.can.allowAnyFrame(false);
+    f.run(50000);
+    TEST_ASSERT_TRUE(f.can.stats().normalMode);
+    f.run(100000);
+    TEST_ASSERT_TRUE(f.can.stats().silent);
+    TEST_ASSERT_EQUAL(2, f.can.stats().sent);
+}
+
+void any_frame_goes_on_after_a_bus_off() {
+    Fixture f;
+    hardware.traffic = false;
+    f.can.allowAnyFrame(true);
+    f.run(10000);
+    hardware.confirms = false;
+    TEST_ASSERT_TRUE(f.can.send(CanFrame()));
+    f.run(10000);
+    hardware.busOff = true;
+    TEST_ASSERT_TRUE(f.can.send(CanFrame()));
+    f.run(10000);
+    TEST_ASSERT_EQUAL(1, f.can.stats().busOffCount);
+    TEST_ASSERT_EQUAL(0, f.can.stats().sent);
+    f.run(2 * kSecond);
+    TEST_ASSERT_TRUE(f.can.stats().normalMode);
+    hardware.confirms = true;
+    hardware.sent.clear();
+    TEST_ASSERT_TRUE(f.can.send(CanFrame()));
+    f.run(10000);
+    TEST_ASSERT_EQUAL(1, hardware.sent.size());
+}
+
+// The frames before a new bit rate belong to the old one, and the ones after it don't.
+void a_new_rate_drops_what_waits() {
+    Fixture f;
+    hardware.traffic = false;
+    f.can.allowAnyFrame(true);
+    CanFrame frame;
+    frame.id = 1;
+    TEST_ASSERT_TRUE(f.can.send(frame));
+    TEST_ASSERT_TRUE(f.can.setBitrate(50));
+    frame.id = 2;
+    TEST_ASSERT_TRUE(f.can.send(frame));
+    f.run(50000);
+    TEST_ASSERT_EQUAL(1, hardware.sent.size());
+    TEST_ASSERT_EQUAL_HEX32(2, hardware.sent[0].identifier);
+    TEST_ASSERT_EQUAL(50, hardware.kbit);
+}
+
 void sending_ends_at_once() {
     Fixture f;
     f.run(kSecond);
@@ -661,6 +768,10 @@ int main() {
     RUN_TEST(opens_for_sending_only_with_a_proven_rate);
     RUN_TEST(changing_the_rate_ends_sending);
     RUN_TEST(a_search_never_sends);
+    RUN_TEST(sends_any_frame_when_that_is_allowed);
+    RUN_TEST(records_only_what_was_sent);
+    RUN_TEST(any_frame_goes_on_after_a_bus_off);
+    RUN_TEST(a_new_rate_drops_what_waits);
     RUN_TEST(sending_ends_at_once);
     RUN_TEST(bus_off_ends_sending);
     RUN_TEST(does_not_send_while_the_bus_is_not_open_for_it);

@@ -92,25 +92,41 @@ status, with bit `80` set, and every command of it gets result 17.
 
 ### With other CAN programs (slcan)
 
-Programs for serial CAN adapters, such as `slcand`, python-can and SavvyCAN, can record
-over USB. Only python-can was tried, with a simulated adapter. They use the text commands of the
+Programs for serial CAN adapters, such as `slcand`, python-can and SavvyCAN, can record and
+send any frame over USB. Only python-can was tried, with a simulated adapter. They use the text commands of the
 LAWICEL CANUSB:
 
 | Command | |
 | --- | --- |
-| `S4`, `S5`, `S6`, `S8` | 125, 250, 500 or 1000 kbit/s. Not while a phone uses another one. |
-| `O` or `L` | Open. **Both only listen.** |
-| `C` | Close |
+| `S0` to `S6`, `S8` | 10, 20, 50, 100, 125, 250, 500 or 1000 kbit/s. Not while a phone uses another one. |
+| `O` | Open. The adapter then confirms the frames of others, and you can send. |
+| `L` | Open and **only listen** |
+| `M0`, `M1` | While closed: whether the next `O` is normal, or only listens like `L` |
+| `t1232AABB`, `T000001232AABB` | Send a frame with an 11-bit or 29-bit ID: the ID, the length, the data |
+| `r1232`, `R000001232` | The same for a remote frame, without data |
+| `C` | Close. What was sent just before still gets 0.1 seconds to go out. |
 | `Z0`, `Z1` | Without or with times in the frames |
-| `F` | Problems since the last time, or since it was opened: `08` frames were lost, `80` bus errors |
+| `F` | Problems since the last time, or since it was opened: `02` too many frames waited to be sent, `08` frames were lost, `80` bus errors |
 | `V`, `N` | Version and serial number. Every adapter has the same number. |
 
 Ignore everything that comes before the answer to `O`. It can be left from a program that
 ended without `C`. A filter of a phone that is connected also counts here.
 
-Everything else, also each command that sends a frame, gets the error byte `07` and does nothing.
-This works while a phone is connected, but not together with a connection that began with hello:
-the one that came last has the port.
+The answer to a frame is `z`, or `Z` for a 29-bit ID. It means that the frame waits to be sent,
+not that it was. Your own frames don't come back. 288 can wait, and when nobody on the bus
+confirms them, they stay there until you close. After too many errors (bus-off), what waits is
+lost, and sending works again after a second.
+
+With `O`, nothing checks the bit rate: **a wrong one disturbs the bus.** Only listen when you
+aren't sure.
+
+Everything else gets the error byte `07` and does nothing. So does a frame while it only
+listens, or while too many wait.
+
+Listening works while a phone is connected. Who may send follows the
+[rule above](#bluetooth-and-usb-together): after `O`, a phone gets result 17 until you close, and
+when the phone came first, `O` only listens until it is gone. This doesn't work together with a
+connection that began with hello: the one that came last has the port.
 
 ## Commands
 

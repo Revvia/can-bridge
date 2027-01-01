@@ -244,7 +244,7 @@ void leaves_other_lines_to_others() {
     TEST_ASSERT_EQUAL_STRING("V", f.type("\n").c_str());
 }
 
-void knows_only_slcan_commands_for_listening() {
+void knows_the_slcan_commands() {
     using Kind = SlcanCommand::Kind;
     const struct {
         const char *line;
@@ -253,7 +253,10 @@ void knows_only_slcan_commands_for_listening() {
     } known[] = {
         {"S4", Kind::SetBitrate, 125}, {"S5", Kind::SetBitrate, 250},
         {"S6", Kind::SetBitrate, 500}, {"S8", Kind::SetBitrate, 1000},
-        {"O", Kind::Open, 0},          {"L", Kind::Open, 0},
+        {"S0", Kind::SetBitrate, 10},  {"S1", Kind::SetBitrate, 20},
+        {"S2", Kind::SetBitrate, 50},  {"S3", Kind::SetBitrate, 100},
+        {"O", Kind::Open, 0},          {"L", Kind::Listen, 0},
+        {"M0", Kind::SetSilent, 0},    {"M1", Kind::SetSilent, 0},
         {"C", Kind::Close, 0},         {"V", Kind::Version, 0},
         {"N", Kind::SerialNumber, 0},  {"F", Kind::Flags, 0},
         {"Z0", Kind::Timestamps, 0},   {"Z1", Kind::Timestamps, 0},
@@ -267,11 +270,35 @@ void knows_only_slcan_commands_for_listening() {
 
     TEST_ASSERT_TRUE(parseSlcan("Z1").on);
     TEST_ASSERT_FALSE(parseSlcan("Z0").on);
+    TEST_ASSERT_TRUE(parseSlcan("M1").on);
+    TEST_ASSERT_FALSE(parseSlcan("M0").on);
 
     for (const char *line :
-         {"", "S", "S0", "S7", "S9", "S55", "s00", "t1230", "T000001230", "r1230",
-          "R000001230", "t12381122334455667788", "M00000000", "OS", "o", "Z2", "AT"}) {
+         {"", "S", "S7", "S9", "S55", "s00", "M00000000", "M2", "OS", "o", "Z2", "AT"}) {
         TEST_ASSERT_TRUE_MESSAGE(parseSlcan(line).kind == Kind::Unknown, line);
+    }
+}
+
+void reads_slcan_frames() {
+    // The same that it writes
+    for (const char *line :
+         {"t0000", "t7FF80123456789ABCDEF", "t12331122FF", "T1FFFFFFF2AB01", "T000001230",
+          "r1230", "r7FF8", "R1FFFFFFF8"}) {
+        const SlcanCommand command = parseSlcan(line);
+        TEST_ASSERT_TRUE_MESSAGE(command.kind == SlcanCommand::Kind::Send, line);
+        char out[kSlcanLineSize];
+        TEST_ASSERT_EQUAL_STRING((std::string(line) + "\r").c_str(),
+                                 std::string(out, formatSlcan(command.frame, false, out)).c_str());
+    }
+
+    TEST_ASSERT_EQUAL_HEX8(0xab, parseSlcan("t1231aB").frame.data[0]);
+
+    // Too short, too long, no digit, or a value that CAN doesn't have
+    for (const char *line :
+         {"t", "t1", "t123", "t12", "t8000", "tFFF0", "t1239112233445566778899", "t12381122",
+          "t123111223344", "t12311", "t1231122", "t12g0", "t123x", "t1231g1", "t123 0", "T1230",
+          "T200000000", "TFFFFFFFF0", "r12311", "r1239", "R1230", "T0000012", "t-120"}) {
+        TEST_ASSERT_TRUE_MESSAGE(parseSlcan(line).kind == SlcanCommand::Kind::Unknown, line);
     }
 }
 
@@ -315,7 +342,8 @@ int main() {
     RUN_TEST(says_goodbye);
     RUN_TEST(writes_only_what_fits);
     RUN_TEST(leaves_other_lines_to_others);
-    RUN_TEST(knows_only_slcan_commands_for_listening);
+    RUN_TEST(knows_the_slcan_commands);
+    RUN_TEST(reads_slcan_frames);
     RUN_TEST(slcan_frames);
     return UNITY_END();
 }

@@ -3,7 +3,7 @@
 
 usage: tools/desk_test.py
 
-Needs Linux, the adapter with version 2.1 or later, and a CANable 2 with its serial
+Needs Linux, the adapter with version 2.2 or later, and a CANable 2 with its serial
 (slcan) firmware. Connect both to this computer, and only their H and L with each other.
 NEVER USE THIS ON A VEHICLE: it fills the bus, and writes settings. It plays the
 controller itself. It listens first and stops when anything is there, and only writes
@@ -388,14 +388,15 @@ def test_slow_program(canable):
 
 
 def test_other_program(canable):
-    """slcan only listens."""
+    """slcan that only listens"""
     with Adapter(adapter_path()) as adapter:
         adapter.connect()
         sent = adapter.status().sent
         adapter.write(line_of("B"))
         adapter.wait(0.2)
         start_flood(canable)
-        adapter.write(b"\rC\rS5\rZ0\rO\r")
+        # The flood shows that it stays silent: it would end when somebody confirms it.
+        adapter.write(b"\rC\rS5\rZ0\rL\r")
         adapter.wait(1)
         adapter.reset()
         adapter.write(b"F\r")
@@ -415,6 +416,62 @@ def test_other_program(canable):
         expect(adapter.status().sent == sent, "it sent something")
 
     return f"{len(frames)} frames in 5 s, and sending is refused"
+
+
+def heard_by(canable, adapter, seconds, count):
+    """The lines of the frames that the CANable got, up to this many and what comes then"""
+    lines = []
+    end = time.monotonic() + seconds
+
+    while time.monotonic() < end:
+        # Otherwise the adapter stops when nobody reads.
+        adapter.wait(0.002)
+
+        if select.select([canable.file], [], [], 0)[0]:
+            *new, canable.text = (canable.text + os.read(canable.file, 4096)).split(b"\r")
+            lines += [x[:1] + x[1:].upper() for x in new if x and x[:1] in b"tTrR"]
+
+            if len(lines) >= count:
+                end = min(end, time.monotonic() + 0.2)
+
+    return lines
+
+
+def test_sending(canable):
+    """Programs for other adapters can send any frame, and confirm those of others."""
+    odd = [b"t0000", b"t7FF80123456789ABCDEF", b"T1FFFFFFF2AB01", b"T000001230", b"r1232"]
+    # More than the driver holds, without waiting for answers
+    many = [b"t%03X4%08X" % (i, i * 0x01010101) for i in range(250)]
+    canable.open()
+
+    with Adapter(adapter_path()) as adapter:
+        adapter.write(b"\rC\rM0\rS5\rZ0\rO\r")
+        adapter.wait(0.3)
+        adapter.reset()
+        adapter.write(b"F\r")
+        heard_by(canable, adapter, 0.2, 1)
+
+        for frames in (odd, many):
+            adapter.write(b"\r".join(frames) + b"\r")
+            heard = heard_by(canable, adapter, 3, len(frames))
+            expect(heard == frames, f"{len(heard)} of {len(frames)}, or others, arrived")
+
+        answers = [x for x in adapter.others if x in (b"z", b"Z")]
+        expect(len(answers) == len(odd) + len(many), f"{len(answers)} answers")
+
+        # Nobody else is there to confirm it. Without that, it would be repeated.
+        adapter.reset()
+        canable.send(0x321, b"\x01\x02")
+        adapter.wait(1)
+        got = [x for x in adapter.others if x.startswith(b"t")]
+        expect(got == [b"t32120102"], f"it got {got[:3]}, {len(got)} in all")
+
+        # A program may end right after its last frames.
+        adapter.write(b"\r".join(many[:20]) + b"\rC\r")
+        heard = heard_by(canable, adapter, 1, 20)
+        expect(heard == many[:20], f"only {len(heard)} of the last 20 arrived")
+
+    return f"{len(odd) + len(many) + 20} frames arrived in order, and it confirms others"
 
 
 def test_odd_input(_):
@@ -631,6 +688,7 @@ TESTS = [
     ("Much both ways", test_both_ways),
     ("A program that is too slow", test_slow_program),
     ("Another CAN program", test_other_program),
+    ("Sending of another program", test_sending),
     ("Odd input", test_odd_input),
     ("Settings", test_settings),
     ("Port closed while writing", test_gone_while_writing),

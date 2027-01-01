@@ -5,15 +5,19 @@
 
 #include "can_frame.h"
 
-// The serial protocol that many CAN programs know, called slcan or LAWICEL. Only the
-// part for listening: a command that would send a frame is Unknown. docs/protocol.md
-// has the list.
+// The serial protocol that many CAN programs know, called slcan or LAWICEL.
+// docs/protocol.md has the list.
 struct SlcanCommand {
     enum class Kind : uint8_t {
         Unknown,
         SetBitrate,
         Open,
+        // Opens only for listening
+        Listen,
+        // Whether Open only listens too
+        SetSilent,
         Close,
+        Send,
         Version,
         SerialNumber,
         Flags,
@@ -22,7 +26,8 @@ struct SlcanCommand {
 
     Kind kind = Kind::Unknown;
     uint16_t bitrateKbit = 0;  // SetBitrate
-    bool on = false;           // Timestamps
+    bool on = false;           // Timestamps, SetSilent
+    CanFrame frame;            // Send
 };
 
 SlcanCommand parseSlcan(const char *line);
@@ -32,6 +37,7 @@ constexpr char kSlcanOk = '\r';
 constexpr char kSlcanFailed = '\a';
 
 // The bits in the answer to Flags
+constexpr uint8_t kSlcanSendFull = 0x02;
 constexpr uint8_t kSlcanLost = 0x08;
 constexpr uint8_t kSlcanBusError = 0x80;
 

@@ -38,7 +38,7 @@ constexpr uint64_t kSlcanPatienceUs = 5000000;
 
 using Press = Button::Press;
 
-constexpr Version kVersion = {{2, 1, 0}, kRingCapacity, kFeatures};
+constexpr Version kVersion = {{2, 2, 0}, kRingCapacity, kFeatures};
 
 CanFrame storage[kRingCapacity];
 FrameRing ring(storage, kRingCapacity);
@@ -66,9 +66,13 @@ ClientLink *const links[] = {&ble, &usb};
 ClientLink *active = nullptr;
 uint32_t client = 0;
 
-// Another program on USB that only gets the frames. It changes nothing for the client.
+// Another program on USB. When it only listens, it changes nothing for the client. When it
+// may send, it uses the adapter like a client.
 struct {
     bool open = false;
+    // Only listening, and whether the next Open is for that
+    bool silent = false;
+    bool opensSilent = false;
     bool withTime = false;
     FrameCursor cursor{ring};
     // When there was room for a frame
@@ -77,6 +81,8 @@ struct {
     LossReport overtaken;
     LossReport lostInDriver;
     LossReport busErrors;
+    // Frames that it wanted to send while too many waited, since it asked with F
+    bool sendFull = false;
 
     // Begins with the next frame, and without losses. Call it with the lock.
     void skip() {
@@ -237,10 +243,20 @@ void sendControllerAnswer() {
     isWaiting = !active->answer(out, kAnswerStart + answer.size);
 }
 
+bool isSlcanRead(uint64_t nowUs) {
+    return slcan.open && serial.connected() && nowUs - slcan.roomAtUs < kSlcanPatienceUs;
+}
+
+// Whether it may send, when no client is there
+bool slcanNeedsBus() { return !slcan.silent && isSlcanRead(now()); }
+
+bool slcanUsesBus() { return client == 0 && slcanNeedsBus(); }
+
 // Whoever came first uses the adapter until the connection ends. Nothing that one client
 // began goes on with the next one. Returns true when somebody came or left.
 bool noticeClients() {
     static uint32_t known[std::size(links)] = {};
+    static bool wasTaken = false;
     bool changed = false;
 
     for (size_t i = 0; i < std::size(links); i++) {
@@ -253,6 +269,10 @@ bool noticeClients() {
         return changed;
     }
 
+    const bool taken = slcanNeedsBus();
+    changed = changed || taken != wasTaken;
+    wasTaken = taken;
+
     if (active == nullptr && !changed) {
         return false;
     }
@@ -260,7 +280,7 @@ bool noticeClients() {
     client = 0;
     active = nullptr;
 
-    for (size_t i = 0; i < std::size(links) && client == 0; i++) {
+    for (size_t i = 0; i < std::size(links) && client == 0 && !taken; i++) {
         client = known[i];
         active = client != 0 ? links[i] : nullptr;
     }
@@ -354,25 +374,57 @@ uint8_t slcanFlags(const CanStats &stats) {
     const bool lost = slcan.overtaken.pending(overtaken) > 0 ||
                       slcan.lostInDriver.pending(stats.lost) > 0;
     const bool errors = slcan.busErrors.pending(stats.busErrors) > 0;
+    const bool sendFull = slcan.sendFull;
+    slcan.sendFull = false;
     slcan.overtaken.reported(overtaken);
     slcan.lostInDriver.reported(stats.lost);
     slcan.busErrors.reported(stats.busErrors);
 
-    return (lost ? kSlcanLost : 0) | (errors ? kSlcanBusError : 0);
+    return (sendFull ? kSlcanSendFull : 0) | (lost ? kSlcanLost : 0) | (errors ? kSlcanBusError : 0);
 }
 
-void openSlcan(const CanStats &stats) {
+// Call this after every change of slcan.
+void applySlcan() {
+    noticeClients();
+    can.allowAnyFrame(slcanUsesBus());
+}
+
+void closeSlcan() {
+    slcan.open = false;
+    applySlcan();
+}
+
+void openSlcan(bool silent, const CanStats &stats) {
     // One that a client left would hide frames.
     if (client == 0) {
         can.setFilter(IdFilter());
     }
 
-    std::lock_guard<std::mutex> guard(can.mutex());
-    slcan.skip();
+    {
+        std::lock_guard<std::mutex> guard(can.mutex());
+        slcan.skip();
+    }
+
     slcan.lostInDriver.reported(stats.lost);
     slcan.busErrors.reported(stats.busErrors);
+    slcan.sendFull = false;
     slcan.roomAtUs = now();
+    slcan.silent = silent;
     slcan.open = true;
+    applySlcan();
+}
+
+bool sendSlcan(const CanFrame &frame) {
+    if (!slcanUsesBus()) {
+        return false;
+    }
+
+    CanFrame own = frame;
+    own.fromSlcan = true;
+    const bool sent = can.send(own);
+    slcan.sendFull = slcan.sendFull || !sent;
+
+    return sent;
 }
 
 // Whoever uses the adapter already has its bit rate.
@@ -396,11 +448,24 @@ bool executeSlcan(const SlcanCommand &command, char (&answer)[8]) {
         case Kind::SetBitrate:
             return !slcan.open && setSlcanBitrate(command.bitrateKbit, stats);
         case Kind::Open:
-            openSlcan(stats);
+            openSlcan(slcan.opensSilent, stats);
+            return true;
+        case Kind::Listen:
+            openSlcan(true, stats);
+            return true;
+        case Kind::SetSilent:
+            if (slcan.open) {
+                return false;
+            }
+
+            slcan.opensSilent = command.on;
             return true;
         case Kind::Close:
-            slcan.open = false;
+            closeSlcan();
             return true;
+        case Kind::Send:
+            snprintf(answer, sizeof(answer), command.frame.extended ? "Z" : "z");
+            return sendSlcan(command.frame);
         case Kind::Version:
             // The hardware, and the first two numbers of the firmware. Each has one digit.
             snprintf(answer, sizeof(answer), "V10%X%X", kVersion.firmware[0],
@@ -432,7 +497,9 @@ void handleUsb(uint64_t nowUs) {
     while (const char *line = usb.takeLine(nowUs)) {
         const SlcanCommand command = parseSlcan(line);
 
-        if (command.kind != SlcanCommand::Kind::Unknown) {
+        // A frame is no sign of another program: it has to open the bus first.
+        if (command.kind != SlcanCommand::Kind::Unknown &&
+            command.kind != SlcanCommand::Kind::Send) {
             // Another program has the port now.
             usb.forget();
             noticeClients();
@@ -445,13 +512,13 @@ void handleUsb(uint64_t nowUs) {
 
         // Without room, nobody reads it.
         if (hasRoomForLine()) {
-            serial.write(answer, strlen(answer));
+            serial.write(answer, done ? strlen(answer) : 0);
             serial.write(done ? &kSlcanOk : &kSlcanFailed, 1);
         }
     }
 
-    if (usb.client() != 0) {
-        slcan.open = false;
+    if (slcan.open && usb.client() != 0) {
+        closeSlcan();
     }
 }
 
@@ -497,6 +564,10 @@ void printFrames(uint64_t nowUs) {
             slcan.cursor.advance(1);
         }
 
+        if (frame.fromSlcan) {
+            continue;
+        }
+
         char line[kSlcanLineSize];
         serial.write(line, formatSlcan(frame, slcan.withTime, line));
     }
@@ -516,9 +587,7 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
         led.paired(nowUs);
     }
 
-    const bool isRead =
-        slcan.open && serial.connected() && nowUs - slcan.roomAtUs < kSlcanPatienceUs;
-    led.setConnected(client != 0 || isRead);
+    led.setConnected(client != 0 || isSlcanRead(nowUs));
     // Already while the button is held, to show that it was long enough
     led.setPairing(button.heldLong() || ble.pairingOpen());
     led.setMayWrite(gate.mayWrite(nowUs));
@@ -560,7 +629,7 @@ void publishStatus(const CanStats &stats, uint64_t nowUs) {
     for (ClientLink *link : links) {
         status.mtuTooSmall =
             link->client() != 0 && link->packetSize() < FrameStream::kMinPacketSize;
-        status.inUse = client != 0 && link != active;
+        status.inUse = slcanUsesBus() || (client != 0 && link != active);
         uint8_t out[kStatusSize];
         encodeStatus(status, out);
         link->publishStatus(out);
@@ -623,6 +692,8 @@ void loop() {
         }
     }
 
+    // Also changes when a phone comes or goes, or when the other program stops reading.
+    can.allowAnyFrame(slcanUsesBus());
     sendControllerAnswer();
     const CanStats stats = can.stats();
 
