@@ -314,7 +314,12 @@ void any_frame_goes_on_after_a_bus_off() {
     f.can.allowAnyFrame(true);
     f.run(10000);
     hardware.confirms = false;
-    TEST_ASSERT_TRUE(f.can.send(CanFrame()));
+
+    // More than the driver takes
+    for (int i = 0; i < 40; i++) {
+        TEST_ASSERT_TRUE(f.can.send(CanFrame()));
+    }
+
     f.run(10000);
     hardware.busOff = true;
     TEST_ASSERT_TRUE(f.can.send(CanFrame()));
@@ -331,6 +336,38 @@ void any_frame_goes_on_after_a_bus_off() {
     TEST_ASSERT_TRUE(f.can.send(CanFrame()));
     f.run(10000);
     TEST_ASSERT_EQUAL(1, hardware.sent.size());
+}
+
+// Slow ones take longer than the time for the last frames, but go on.
+void sends_all_last_frames() {
+    Fixture f;
+    hardware.traffic = false;
+    hardware.sendUs = 13000;
+    f.can.allowAnyFrame(true);
+
+    for (int i = 0; i < 100; i++) {
+        TEST_ASSERT_TRUE(f.can.send(CanFrame()));
+    }
+
+    f.run(10000);
+    f.can.allowAnyFrame(false);
+    TEST_ASSERT_FALSE(f.can.send(CanFrame()));
+    f.run(1400000);
+    TEST_ASSERT_EQUAL(100, hardware.sent.size());
+    TEST_ASSERT_EQUAL(100, f.can.stats().sent);
+    TEST_ASSERT_TRUE(f.can.stats().silent);
+}
+
+// It would go out seconds later.
+void refuses_frames_while_it_searches_the_bit_rate() {
+    Fixture f;
+    hardware.traffic = false;
+    f.can.detectBitrate();
+    f.run(50000);
+    f.can.allowAnyFrame(true);
+    TEST_ASSERT_FALSE(f.can.send(CanFrame()));
+    f.can.setBitrate(250);
+    TEST_ASSERT_TRUE(f.can.send(CanFrame()));
 }
 
 void opens_at_every_bit_rate() {
@@ -784,6 +821,8 @@ int main() {
     RUN_TEST(sends_any_frame_when_that_is_allowed);
     RUN_TEST(records_only_what_was_sent);
     RUN_TEST(any_frame_goes_on_after_a_bus_off);
+    RUN_TEST(sends_all_last_frames);
+    RUN_TEST(refuses_frames_while_it_searches_the_bit_rate);
     RUN_TEST(opens_at_every_bit_rate);
     RUN_TEST(a_new_rate_drops_what_waits);
     RUN_TEST(sending_ends_at_once);

@@ -58,6 +58,15 @@ class MessageTest(unittest.TestCase):
         self.assertFalse(desk.same(desk.SETTINGS, other))
 
 
+class NumberedFramesTest(unittest.TestCase):
+    def test_each_is_complete_and_different(self):
+        frames = desk.numbered_frames(1000)
+        self.assertEqual(1000, len(set(frames)))
+
+        for frame in frames:
+            self.assertRegex(frame, rb"^t[0-7][0-9A-F]{2}4[0-9A-F]{8}$")
+
+
 class FakeCanable:
     """Hears nothing, because the adapter is on another bus."""
 

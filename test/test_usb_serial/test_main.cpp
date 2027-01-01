@@ -115,13 +115,42 @@ void forgets_what_a_closed_program_did_not_take() {
 }
 
 void reads() {
-    // The longest command is a write, with less than 300 characters.
-    TEST_ASSERT_GREATER_THAN(300, fakeUsb.inputSize);
     TEST_ASSERT_EQUAL(-1, port.read());
-    fakeUsb.input = {'a', '\xff'};
+    fakeUsb.input = "a\xff";
+    libraryWorks();
     TEST_ASSERT_EQUAL('a', port.read());
     TEST_ASSERT_EQUAL(0xff, port.read());
     TEST_ASSERT_EQUAL(-1, port.read());
+}
+
+// A program that sends more than can be used at once has to wait, and nothing is lost.
+void makes_a_fast_computer_wait() {
+    const std::string text = numbers(10000);
+    fakeUsb.input = text;
+
+    for (int i = 0; i < 10; i++) {
+        libraryWorks();
+    }
+
+    // The longest command is a write, with less than 300 characters.
+    TEST_ASSERT_LESS_THAN(text.size() - 300, fakeUsb.input.size());
+    TEST_ASSERT_GREATER_THAN(8000, fakeUsb.input.size());
+    std::string got;
+
+    // In parts of another size than a packet
+    for (int i = 0; i < 1000 && got.size() < text.size(); i++) {
+        for (int j = 0; j < 97; j++) {
+            const int byte = port.read();
+
+            if (byte >= 0) {
+                got += static_cast<char>(byte);
+            }
+        }
+
+        libraryWorks();
+    }
+
+    TEST_ASSERT_TRUE(got == text);
 }
 
 int main() {
@@ -133,5 +162,6 @@ int main() {
     RUN_TEST(waits_for_a_slow_computer);
     RUN_TEST(forgets_what_a_closed_program_did_not_take);
     RUN_TEST(reads);
+    RUN_TEST(makes_a_fast_computer_wait);
     return UNITY_END();
 }

@@ -424,6 +424,10 @@ def frame_lines(lines):
     return [x[:1] + x[1:].upper() for x in lines if x.startswith((b"t", b"T", b"r", b"R"))]
 
 
+def numbered_frames(count):
+    return [b"t%03X4%08X" % (i, i * 0x01010101 & 0xFFFFFFFF) for i in range(count)]
+
+
 def heard_by(canable, adapter, seconds, count):
     """The lines of the frames that the CANable got, up to this many and what comes then"""
     found = []
@@ -491,7 +495,7 @@ def test_sending(canable):
     """Programs for other adapters can send any frame, and confirm those of others."""
     odd = [b"t0000", b"t7FF80123456789ABCDEF", b"T1FFFFFFF2AB01", b"T000001230", b"r1232"]
     # More than can wait, without looking at the answers
-    many = [b"t%03X4%08X" % (i, i * 0x01010101) for i in range(1000)]
+    many = numbered_frames(1000)
 
     with Adapter(adapter_path()) as adapter:
         for bitrate in ("S6", "S5"):
@@ -501,8 +505,14 @@ def test_sending(canable):
             adapter.reset()
 
             for frames in (odd, many):
-                adapter.write(b"\r".join(frames) + b"\r")
-                heard = heard_by(canable, adapter, 5, len(frames))
+                heard = []
+
+                # The adapter makes this wait, and the CANable can't keep much meanwhile.
+                for at in range(0, len(frames), 50):
+                    adapter.write(b"\r".join(frames[at : at + 50]) + b"\r")
+                    heard += frame_lines(canable.lines(0))
+
+                heard += heard_by(canable, adapter, 5, len(frames) - len(heard))
                 expect(heard == frames, f"{len(heard)} of {len(frames)}, or others, arrived")
 
             answers = [x for x in adapter.others if x in (b"z", b"Z")]

@@ -105,7 +105,7 @@ LAWICEL CANUSB:
 | `M0`, `M1` | While closed: whether `O` is normal, or only listens like `L`, until the port closes |
 | `t1232AABB`, `T000001232AABB` | Send a frame with an 11-bit or 29-bit ID: the ID, the length, the data. No CAN FD. |
 | `r1232`, `R000001232` | The same for a remote frame, without data |
-| `C` | Close. What was sent just before still goes out, until 0.1 seconds pass without a frame. |
+| `C` | Close. What was sent just before still goes out, until 0.1 seconds pass without a frame. The same with `L` after `O`. |
 | `Z0`, `Z1` | Without or with times in the frames |
 | `F` | Problems since the last time, or since it was opened: `02` too many frames waited to be sent, `08` frames were lost, `80` bus errors |
 | `V`, `N` | Version and serial number. Every adapter has the same number. |
@@ -116,12 +116,12 @@ A filter of a phone that is connected also counts here.
 
 The answer to a frame is `z`, or `Z` for a 29-bit ID. It means that the frame waits to be sent,
 not that it was. Your own frames don't come back. 288 can wait. Then the adapter takes the next
-ones as fast as the bus does, and refuses them when nothing goes out. When nobody on the bus
+ones as fast as the bus does, and refuses them when nothing goes out for 0.1 seconds. When nobody on the bus
 confirms your frames, they stay there until you close. After too many errors (bus-off), what
 waits is lost, and frames are refused for a second.
 
 With `O`, nothing checks the bit rate: **a wrong one disturbs the bus.** Only listen when you
-aren't sure. After a bit rate that the adapter doesn't have, or that a phone changed, `O` is
+aren't sure. After a bit rate that the adapter doesn't have, or that a phone changed meanwhile, `O` is
 refused until the next `S`.
 
 Everything else gets the error byte `07` and does nothing. So does a frame while it only

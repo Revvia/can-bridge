@@ -20,9 +20,12 @@ struct FakeUsb {
     // What the library holds and didn't send yet. It has room for 64 bytes.
     std::string held;
     std::string received;
-    std::deque<char> input;
+    // What the computer wants to send, and what the library has of it, up to 64 bytes
+    std::string input;
+    std::string arrived;
+    // What the library's task should do next
+    void (*deferred)(void *) = nullptr;
     bool mayRestart = true;
-    size_t inputSize = 0;
     void (*onSent)(void *, const char *, int32_t, void *) = nullptr;
     int notified = 0;
     bool begun = false;
@@ -58,8 +61,33 @@ constexpr int TUSB_CLASS_CDC = 2;
 constexpr int CDC_COMM_SUBCLASS_ABSTRACT_CONTROL_MODEL = 2;
 inline bool tud_cdc_connected() { return fakeUsb.isOpen; }
 
+extern "C" void __wrap_tud_cdc_rx_cb(uint8_t);
+inline uint32_t tud_cdc_available() { return fakeUsb.arrived.size(); }
+inline uint32_t tud_cdc_read(void *data, uint32_t size) {
+    size = fakeUsb.arrived.copy(static_cast<char *>(data), size);
+    fakeUsb.arrived.erase(0, size);
+
+    return size;
+}
+inline void usbd_defer_func(void (*function)(void *), void *, bool) {
+    fakeUsb.deferred = function;
+}
+// The library's task: it only takes a packet when it has nothing left of the last one.
+inline void libraryWorks() {
+    if (fakeUsb.deferred) {
+        const auto function = fakeUsb.deferred;
+        fakeUsb.deferred = nullptr;
+        function(nullptr);
+    }
+
+    while (!fakeUsb.input.empty() && fakeUsb.arrived.empty()) {
+        fakeUsb.arrived = fakeUsb.input.substr(0, 64);
+        fakeUsb.input.erase(0, 64);
+        __wrap_tud_cdc_rx_cb(0);
+    }
+}
+
 struct USBCDC {
-    void setRxBufferSize(size_t size) { fakeUsb.inputSize = size; }
     void enableReboot(bool on) { fakeUsb.mayRestart = on; }
     void onEvent(int event, EventHandler handler) {
         if (event == ARDUINO_USB_CDC_TX_EVENT) {
@@ -67,16 +95,6 @@ struct USBCDC {
         }
     }
     void begin() { fakeUsb.begun = true; }
-    int read() {
-        if (fakeUsb.input.empty()) {
-            return -1;
-        }
-
-        const auto byte = static_cast<uint8_t>(fakeUsb.input.front());
-        fakeUsb.input.pop_front();
-
-        return byte;
-    }
     int availableForWrite() {
         return fakeUsb.isOpen ? 64 - static_cast<int>(fakeUsb.held.size()) : 0;
     }
@@ -123,10 +141,10 @@ using StreamBufferHandle_t = StreamBuffer *;
 constexpr TickType_t portMAX_DELAY = 0xFFFFFFFF;
 
 inline StreamBufferHandle_t xStreamBufferCreate(size_t size, size_t) {
-    static StreamBuffer buffer;
-    buffer = {size, ""};
+    static std::deque<StreamBuffer> buffers;
+    buffers.push_back({size, ""});
 
-    return &buffer;
+    return &buffers.back();
 }
 inline size_t xStreamBufferSpacesAvailable(StreamBufferHandle_t buffer) {
     return buffer->size - buffer->data.size();
@@ -146,8 +164,8 @@ inline size_t xStreamBufferSend(StreamBufferHandle_t buffer, const void *data,
     return size;
 }
 inline size_t xStreamBufferReceive(StreamBufferHandle_t buffer, void *out, size_t size,
-                                   TickType_t) {
-    if (buffer->data.empty()) {
+                                   TickType_t ticks) {
+    if (buffer->data.empty() && ticks > 0) {
         throw Idle();
     }
 

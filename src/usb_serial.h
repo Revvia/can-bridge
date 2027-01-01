@@ -9,6 +9,9 @@
 //
 // The library has room for only 64 bytes and waits for the computer when that is full. So
 // this has its own memory, and a task that passes it on. Nothing in here waits.
+//
+// When nobody reads what the computer sends, USB itself makes the computer wait, and nothing
+// is lost.
 class UsbSerial {
 public:
     // More than the longest line and the answers that must fit next to it

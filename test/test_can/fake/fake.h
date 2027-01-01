@@ -67,8 +67,30 @@ struct FakeHardware {
     bool started = false;
     // Whether another device confirms what this one sends
     bool confirms = true;
-    // In the driver, because nobody confirmed them
+    // In the driver, because nobody confirmed them, or because sending takes time
     uint32_t unconfirmed = 0;
+    // How long each frame takes. With 0, it is sent at once.
+    uint64_t sendUs = 0;
+    uint64_t sendingSinceUs = 0;
+    std::deque<twai_message_t> toSend;
+
+    void sendOne(const twai_message_t &message) {
+        sent.push_back(message);
+        alerts |= 2;  // TWAI_ALERT_TX_SUCCESS
+
+        if (onSent != nullptr) {
+            onSent(message);
+        }
+    }
+    // What was sent until now
+    void sendInTime() {
+        while (!toSend.empty() && confirms && !busOff && nowUs >= sendingSinceUs + sendUs) {
+            sendingSinceUs += sendUs;
+            unconfirmed -= 1;
+            sendOne(toSend.front());
+            toSend.pop_front();
+        }
+    }
     // What the controller on the bus does with a frame that was sent
     void (*onSent)(const twai_message_t &) = nullptr;
 };
@@ -258,6 +280,7 @@ inline esp_err_t twai_driver_install(const twai_general_config_t *general,
     hardware.overrun = 0;
     hardware.busOff = false;
     hardware.unconfirmed = 0;
+    hardware.toSend.clear();
     hardware.transmitQueue = general->tx_queue_len;
     hardware.inReset = true;
     // As if something was left over from before
@@ -292,8 +315,10 @@ inline esp_err_t twai_stop() {
         return ESP_FAIL;
     }
 
+    hardware.sendInTime();
     hardware.started = false;
     hardware.unconfirmed = 0;
+    hardware.toSend.clear();
 
     return ESP_OK;
 }
@@ -327,21 +352,26 @@ inline esp_err_t twai_receive(twai_message_t *message, TickType_t wait) {
     return ESP_OK;
 }
 inline esp_err_t twai_transmit(const twai_message_t *message, TickType_t) {
+    hardware.sendInTime();
+
     if (hardware.refusesFrames || !hardware.controllerDrivesBus ||
         hardware.mode != TWAI_MODE_NORMAL || hardware.busOff ||
         hardware.unconfirmed > hardware.transmitQueue) {
         return ESP_FAIL;
     }
 
-    hardware.sent.push_back(*message);
-    hardware.unconfirmed += hardware.confirms ? 0 : 1;
-
-    if (hardware.confirms) {
-        hardware.alerts |= TWAI_ALERT_TX_SUCCESS;
-
-        if (hardware.onSent != nullptr) {
-            hardware.onSent(*message);
+    if (hardware.sendUs > 0) {
+        if (hardware.toSend.empty()) {
+            hardware.sendingSinceUs = hardware.nowUs;
         }
+
+        hardware.toSend.push_back(*message);
+        hardware.unconfirmed += 1;
+    } else if (hardware.confirms) {
+        hardware.sendOne(*message);
+    } else {
+        hardware.sent.push_back(*message);
+        hardware.unconfirmed += 1;
     }
 
     return ESP_OK;
@@ -353,6 +383,7 @@ inline esp_err_t twai_read_alerts(uint32_t *alerts, TickType_t) {
     return ESP_OK;
 }
 inline esp_err_t twai_get_status_info(twai_status_info_t *info) {
+    hardware.sendInTime();
     *info = {};
     info->state = hardware.busOff ? TWAI_STATE_BUS_OFF : TWAI_STATE_RUNNING;
     info->msgs_to_tx = hardware.unconfirmed;

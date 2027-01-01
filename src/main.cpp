@@ -35,9 +35,9 @@ constexpr int kPacketsPerLoop = 3;
 constexpr int kUsbBytesPerLoop = 1024;
 // When nobody took a frame for so long, the other program on USB is probably gone.
 constexpr uint64_t kSlcanPatienceUs = 5000000;
-// How long a program may be slowed down when no frame goes out. The USB library throws bytes
-// away after 10 ms, which could turn two frames into another one.
-constexpr uint64_t kSendPatienceUs = 5000;
+// When no frame went out for so long, nobody on the bus confirms them. The longest frame takes
+// 16 ms at 10 kbit/s.
+constexpr uint64_t kSendPatienceUs = 100000;
 // What a program wrote before it closed the port can arrive this much later.
 constexpr uint64_t kLastInputUs = 50000;
 
@@ -81,8 +81,7 @@ struct {
     // The bit rate isn't the one that it asked for: it was refused, or a client changed it.
     // Most programs don't notice that.
     bool wrongBitrate = false;
-    // Whether a program has the port open, or something that it wrote can still arrive
-    bool isThere = false;
+    // Until then, something can still arrive from a program that closed the port.
     uint64_t thereUntilUs = 0;
     bool withTime = false;
     FrameCursor cursor{ring};
@@ -263,7 +262,7 @@ bool isSlcanRead(uint64_t nowUs) {
 
 // Also when it doesn't read: some programs only send.
 bool slcanWantsToSend() {
-    return slcan.open && !slcan.silent && !slcan.wrongBitrate && slcan.isThere;
+    return slcan.open && !slcan.silent && !slcan.wrongBitrate;
 }
 
 bool slcanMaySend() { return client == 0 && slcanWantsToSend(); }
@@ -538,7 +537,6 @@ void handleUsb(uint64_t nowUs) {
     bool isWaiting = false;
 
     if (serial.connected()) {
-        slcan.isThere = true;
         slcan.thereUntilUs = nowUs + kLastInputUs;
     }
 
@@ -579,10 +577,10 @@ void handleUsb(uint64_t nowUs) {
     // The program is gone. The next one that opens the port may want to send at another bit
     // rate, or nothing at all, so it has to say that first.
     if (!isWaiting && nowUs >= slcan.thereUntilUs) {
-        slcan.isThere = false;
         slcan.silent = true;
         slcan.opensSilent = false;
         slcan.wrongBitrate = false;
+        slcan.withTime = false;
     }
 }
 
@@ -756,7 +754,7 @@ void loop() {
         }
     }
 
-    // Also changes when a phone comes or goes, or when the other program stops reading.
+    // Also changes when a phone comes or goes, or when the other program closes the port.
     can.allowAnyFrame(slcanMaySend());
     sendControllerAnswer();
     const CanStats stats = can.stats();

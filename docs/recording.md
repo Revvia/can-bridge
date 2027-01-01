@@ -55,7 +55,8 @@ Or with [python-can](https://python-can.readthedocs.io/):
 python3 -m can.logger -i slcan -c /dev/ttyACM0 -b 250000 --listen-only -f recording.log
 ```
 
-Before python-can 4.7, write `--listen-only=True`. Version 4.6 ignores it. SavvyCAN can't only
+Before python-can 4.7, write `--listen-only=True`. Version 4.6 ignores that, but
+knows `--bus-kwargs listen_only=True`. SavvyCAN can't only
 listen: its setting for that only stops its own sending.
 
 **To also send,** which needs version 2.2 of the adapter, use `-o` in place of `-l`, or leave out

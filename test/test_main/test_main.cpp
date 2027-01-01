@@ -161,6 +161,7 @@ void setUp() {
     phone = FakePhone();
     hardware.traffic = true;
     hardware.confirms = true;
+    hardware.sendUs = 0;
     hardware.busKbit = 250;
     controller = FakeController();
     run(100);
@@ -438,6 +439,8 @@ void slcan_sends_the_last_frames() {
 
 // Scripts often close the port at once, and the frames still wait on USB then.
 void slcan_sends_what_came_before_the_port_closed() {
+    hardware.sendUs = 300;
+
     for (const int count : {1, 50, 1000}) {
         hardware.sent.clear();
         type("C\rS5\rO\r");
@@ -448,6 +451,11 @@ void slcan_sends_what_came_before_the_port_closed() {
 
         type("C\r");
         computer.isOpen = false;
+        // The bus can be busy for a moment.
+        run(20);
+        hardware.confirms = false;
+        run(80);
+        hardware.confirms = true;
         run(3000);
         TEST_ASSERT_EQUAL(count, hardware.sent.size());
         TEST_ASSERT_TRUE(can.stats().silent);
@@ -479,17 +487,23 @@ void slcan_does_not_send_at_the_bit_rate_of_a_phone() {
 
 // More than can wait, and nobody reads the answers
 void slcan_slows_a_fast_program_down() {
-    type("O\r");
-    run(50);
     computer.stuck = true;
 
-    for (int i = 0; i < 20000; i++) {
-        type("t1230\r");
-    }
+    // About the longest frame at 250 and at 10 kbit/s
+    for (const uint64_t sendUs : {600, 16000}) {
+        hardware.sendUs = sendUs;
+        hardware.sent.clear();
+        type("C\rO\r");
 
-    run(10000);
-    TEST_ASSERT_EQUAL(20000, hardware.sent.size());
-    TEST_ASSERT_TRUE(can.stats().normalMode);
+        for (int i = 0; i < 2000; i++) {
+            type("t1230\r");
+        }
+
+        run(2000 * sendUs / 1000 + 1000);
+        TEST_ASSERT_EQUAL(2000, hardware.sent.size());
+        TEST_ASSERT_TRUE(can.stats().normalMode);
+        TEST_ASSERT_FALSE(slcan.sendFull);
+    }
 }
 
 void slcan_says_when_too_much_waits() {
@@ -566,7 +580,9 @@ void slcan_that_sends_uses_the_adapter() {
     computer.isOpen = false;
     run(200);
     TEST_ASSERT_TRUE(can.stats().silent);
-    // The next one may only want to listen.
+    // The next one may only want to listen, and doesn't know what this one left.
+    type("M1\rS7\r");
+    run(200);
     computer.isOpen = true;
     run(50);
     TEST_ASSERT_TRUE(can.stats().silent);
@@ -605,8 +621,20 @@ void slcan_never_opens_at_another_bit_rate() {
     run(50);
     TEST_ASSERT_EQUAL_STRING("\r\a\a\a", output().c_str());
     TEST_ASSERT_TRUE(can.stats().silent);
-    type("L\r");
+
+    for (const char *listen : {"L\r", "M1\rO\r"}) {
+        output();
+        type(listen);
+        run(500);
+        TEST_ASSERT_TRUE(can.stats().silent);
+        TEST_ASSERT_GREATER_THAN(10, count(output(), 't'));
+        type("C\r");
+    }
+
+    // Also when it is open already
+    type("M0\rS5\rO\rS7\rt1230\r");
     run(50);
+    TEST_ASSERT_EQUAL(0, hardware.sent.size());
     TEST_ASSERT_TRUE(can.stats().silent);
     type("C\rsC03A\rO\r");
     run(50);

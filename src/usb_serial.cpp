@@ -6,8 +6,10 @@
 #include <freertos/stream_buffer.h>
 #include <freertos/task.h>
 #include <tusb.h>
+#include <device/usbd_pvt.h>
 
 #include <algorithm>
+#include <atomic>
 
 namespace {
 
@@ -19,7 +21,12 @@ constexpr size_t kPacket = 64;
 // When the computer takes nothing, look again after this.
 constexpr TickType_t kPatience = pdMS_TO_TICKS(5);
 
+// More than the longest line
+constexpr size_t kInput = 1024;
 StreamBufferHandle_t waiting = nullptr;
+StreamBufferHandle_t input = nullptr;
+// The library still has some for which there was no room.
+std::atomic<bool> inputIsLeft{false};
 TaskHandle_t task = nullptr;
 
 // Its constructor needs the one of USB, so it must not run before that.
@@ -31,6 +38,21 @@ USBCDC &device() {
 
 void onSent(void *, esp_event_base_t, int32_t, void *) { xTaskNotifyGive(task); }
 
+// Only in the library's own task. As long as it has something left, it takes nothing more from
+// the computer.
+void takeInput(void *) {
+    uint8_t packet[kPacket];
+
+    while (tud_cdc_available() > 0) {
+        if (xStreamBufferSpacesAvailable(input) < sizeof(packet)) {
+            inputIsLeft = true;
+            return;
+        }
+
+        xStreamBufferSend(input, packet, tud_cdc_read(packet, sizeof(packet)), 0);
+    }
+}
+
 void run(void *self) {
     for (;;) {
         static_cast<UsbSerial *>(self)->passOn();
@@ -39,14 +61,19 @@ void run(void *self) {
 
 }  // namespace
 
+// In front of the one of the Arduino core, see platformio.ini. That one stops the library's
+// task while there is no room, also for what goes to the computer, and after 10 ms it throws
+// bytes away. Two frames could become another one then.
+extern "C" void __wrap_tud_cdc_rx_cb(uint8_t) { takeInput(nullptr); }
+
 // Runs before anything else needs memory, so nothing here can fail for lack of it.
 void UsbSerial::begin() {
     waiting = xStreamBufferCreate(kSize, 1);
+    input = xStreamBufferCreate(kInput, 1);
     // More important than loop(), less than CAN. On the core of loop(), the only one that
     // writes: the memory allows one writer, and waking this from another core isn't safe.
     xTaskCreatePinnedToCore(run, "usb", 3072, this, 5, &task, 1);
 
-    device().setRxBufferSize(1024);
     // Otherwise a program could restart the adapter by opening the port, also on a vehicle.
     device().enableReboot(false);
     device().onEvent(ARDUINO_USB_CDC_TX_EVENT, onSent);
@@ -66,7 +93,16 @@ void UsbSerial::begin() {
 
 bool UsbSerial::connected() const { return tud_cdc_connected(); }
 
-int UsbSerial::read() { return device().read(); }
+int UsbSerial::read() {
+    if (inputIsLeft && xStreamBufferSpacesAvailable(input) >= kPacket) {
+        inputIsLeft = false;
+        usbd_defer_func(takeInput, nullptr, false);
+    }
+
+    uint8_t byte;
+
+    return xStreamBufferReceive(input, &byte, 1, 0) == 1 ? byte : -1;
+}
 
 size_t UsbSerial::room() const { return xStreamBufferSpacesAvailable(waiting); }
 
