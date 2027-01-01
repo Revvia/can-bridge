@@ -623,7 +623,13 @@ static void receive_packet(xfer_ctl_t *xfer, /* usb_out_endpoint_t * out_ep, */ 
     }
   }
 
-  xfer->queued_len += xfer_size;
+  // Changed: this counted what didn't fit too. A computer that sent more than it announced so
+  // made the next packet land behind the buffer. What doesn't fit is only taken off the FIFO.
+  for (uint16_t i = (to_recv_size + 3) / 4; i < (xfer_size + 3) / 4; i++) {
+    (void) *rx_fifo;
+  }
+
+  xfer->queued_len += to_recv_size;
 
   // Per USB spec, a short OUT packet (including length 0) is always
   // indicative of the end of a transfer (at least for ctl, bulk, int).

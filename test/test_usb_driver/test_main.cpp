@@ -41,6 +41,17 @@ void interruptOfSending(uint32_t flags) {
     interrupt(USB_IEPINT_M);
 }
 
+void receivePacket(int endpoint, uint32_t size) {
+    constexpr uint32_t kPacket = 2;
+    USB0.fifo[0][0] = 0x64636261;
+    USB0.grxstsp = kPacket << USB_PKTSTS_S | size << USB_BCNT_S | endpoint << USB_CHNUM_S;
+    interrupt(USB_RXFLVI_M);
+
+    USB0.daint = 1 << (16 + endpoint);
+    USB0.out_ep_reg[endpoint].doepint.value = USB_XFERCOMPL0_M;
+    interrupt(USB_OEPINT_M);
+}
+
 // What the computer does when the adapter is plugged in
 void plugIn() {
     interrupt(USB_USBRST_M);
@@ -121,6 +132,38 @@ void sends_a_packet() {
     TEST_ASSERT_EQUAL(4, finished.length);
 }
 
+void receives_a_packet() {
+    uint8_t data[64] = {};
+
+    dcd_edpt_xfer(0, 0x03, data, sizeof(data));
+    receivePacket(3, 6);
+
+    TEST_ASSERT_EQUAL_STRING("abcdab", data);
+    TEST_ASSERT_EQUAL(1, finished.count);
+    TEST_ASSERT_EQUAL_HEX8(0x03, finished.endpoint);
+    TEST_ASSERT_EQUAL(6, finished.length);
+}
+
+// The computer announced 7 bytes, such as for the settings of a serial port.
+void more_than_announced_stays_out_of_memory() {
+    struct {
+        uint8_t data[7];
+        uint8_t behind[200];
+    } memory = {};
+    const uint8_t untouched[200] = {};
+
+    dcd_edpt_xfer(0, 0x00, memory.data, sizeof(memory.data));
+    receivePacket(0, 64);
+    TEST_ASSERT_EQUAL_MEMORY("abcdabc", memory.data, 7);
+    TEST_ASSERT_EQUAL(1, finished.count);
+    TEST_ASSERT_EQUAL(7, finished.length);
+
+    receivePacket(0, 64);
+    receivePacket(0, 63);
+    TEST_ASSERT_EQUAL_MEMORY("abcdabc", memory.data, 7);
+    TEST_ASSERT_EQUAL_MEMORY(untouched, memory.behind, sizeof(untouched));
+}
+
 void sends_from_memory_of_its_own() {
     const uint32_t buffer = USB0.in_ep_reg[kSending].diepctl >> 22 & 0x0F;
     const uint32_t place = USB0.dieptxf[buffer - 1] & 0xFFFF;
@@ -154,6 +197,8 @@ int main() {
     RUN_TEST(an_unexplained_flag_changes_nothing);
     RUN_TEST(a_reset_by_the_computer_forgets_the_address);
     RUN_TEST(sends_a_packet);
+    RUN_TEST(receives_a_packet);
+    RUN_TEST(more_than_announced_stays_out_of_memory);
     RUN_TEST(sends_from_memory_of_its_own);
     RUN_TEST(more_endpoints_get_memory_of_their_own);
 
