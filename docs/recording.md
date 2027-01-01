@@ -54,6 +54,9 @@ Or with [python-can](https://python-can.readthedocs.io/):
 python3 -m can.logger -i slcan -c /dev/ttyACM0 -b 250000 -f recording.log
 ```
 
+If the last program crashed, unplug the adapter and plug it in again first. Otherwise the recording can
+begin with old frames.
+
 The [list of commands](protocol.md#with-other-can-programs-slcan) has the other bit rates.
 
 Because the adapter never acknowledges while it only listens, a test bus needs two other

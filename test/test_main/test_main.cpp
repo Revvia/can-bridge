@@ -410,7 +410,17 @@ void slcan_tells_about_problems() {
     // What passes while it is closed isn't lost.
     type("C\r");
     run(8000);
-    type("F\rO\rF\r");
+    type("F\rO\rC\r");
+    run(20);
+    TEST_ASSERT_EQUAL_STRING("\rF00\r\r\r", output().c_str());
+    // Neither are problems from before it was opened.
+    hardware.missed += 5;
+    hardware.errors += 5;
+    run(300);
+    type("O\rF\r");
+    run(20);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, output().find("F00\r"));
+    type("C\rF\rO\rF\r");
     run(20);
     std::string text = output();
     TEST_ASSERT_EQUAL_STRING("\rF00\r\r", text.substr(0, 6).c_str());
