@@ -135,6 +135,12 @@ inline size_t xStreamBufferSend(StreamBufferHandle_t buffer, const void *data,
                                 size_t size, TickType_t) {
     const size_t room = xStreamBufferSpacesAvailable(buffer);
     size = size < room ? size : room;
+
+    // The real one checks that only when it has room.
+    if (size == 0 && room > 0) {
+        throw std::runtime_error("assert failed: xCount > 0");
+    }
+
     buffer->data.append(static_cast<const char *>(data), size);
 
     return size;

@@ -75,6 +75,14 @@ void sends_everything_in_order() {
     TEST_ASSERT_EQUAL(UsbSerial::kSize, port.room());
 }
 
+// An answer for another CAN program can be empty before its end.
+void writes_nothing() {
+    send("");
+    send("\r");
+    work();
+    TEST_ASSERT_EQUAL_STRING("\r", fakeUsb.received.c_str());
+}
+
 void waits_for_a_slow_computer() {
     fakeUsb.isReading = false;
     send(numbers(1000));
@@ -121,6 +129,7 @@ int main() {
     RUN_TEST(has_its_own_name);
     RUN_TEST(no_program_can_restart_it);
     RUN_TEST(sends_everything_in_order);
+    RUN_TEST(writes_nothing);
     RUN_TEST(waits_for_a_slow_computer);
     RUN_TEST(forgets_what_a_closed_program_did_not_take);
     RUN_TEST(reads);

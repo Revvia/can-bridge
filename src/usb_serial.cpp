@@ -71,7 +71,8 @@ int UsbSerial::read() { return device().read(); }
 size_t UsbSerial::room() const { return xStreamBufferSpacesAvailable(waiting); }
 
 void UsbSerial::write(const char *data, size_t size) {
-    if (connected()) {
+    // FreeRTOS restarts the chip when it is asked to send nothing.
+    if (size > 0 && connected()) {
         xStreamBufferSend(waiting, data, size, 0);
     }
 }
