@@ -65,13 +65,14 @@ byte first. The content is the same as over Bluetooth:
 | `A`, answer | The answer to a command |
 | `S`, status | [The status](#status) |
 | `F`, frames | [A packet with frames](#frames) |
-| `X` | There is no connection. Say hello again. |
+| `X` | There is no connection. Say hello again. It is the answer to a message, and also comes when the button ended the connection. |
 
 For example, hello is `!H01020304461E`, the question for the version is `!C01BE48`, and
 still there is `!KAFF9`.
 
 - **Answer each status with `K`.** USB doesn't always tell the adapter when a program is gone. So after
-  5 seconds without a message, the connection ends, and so does everything that it allowed.
+  5 seconds without a message, the connection ends, and so does everything that it allowed. You notice
+  that because no status comes anymore. The next message gets `X`.
 - Begin with a carriage return, which ends half a line from before. The adapter does the same, so
   ignore empty lines.
 - Ignore lines with a wrong checksum and letters that you don't know. The adapter does that,
@@ -105,9 +106,9 @@ commands of the LAWICEL CANUSB:
 | `t1232AABB`, `T000001232AABB` | Send a frame with an 11-bit or 29-bit ID: the ID, the length, the data. No CAN FD. |
 | `r1232`, `R000001232` | The same for a remote frame, without data |
 | `C` | Close. What was sent just before still goes out, until 0.1 seconds pass without a frame. The same with `L` after `O`. To stop a long list of frames at once, unplug the adapter. |
-| `Z0`, `Z1` | Without or with times in the frames, until the port closes |
-| `F` | Problems since the last time, or since it was opened: `02` too many frames waited to be sent, `08` frames were lost, `80` bus errors |
-| `V`, `N` | Version and serial number. Every adapter has the same number. |
+| `Z0`, `Z1` | Without or with times in the frames, until the port closes. A time is 4 hexadecimal digits at the end of a frame: milliseconds, from `0000` to `EA5F`, and then it starts over. |
+| `F` | Problems since the last time, or since it was opened: `02` too many frames waited to be sent, `08` frames were lost, `80` bus errors. The answer is `F` and 2 hexadecimal digits, such as `F00`. |
+| `V`, `N` | Version and serial number: `V1030` for version 3.0, and `NRCB1` for every adapter |
 
 When a program closes the port without `C`, the adapter goes on listening, but sends nothing
 until the next `O`. So ignore everything that comes before the answer to `O`. The same when
@@ -141,7 +142,7 @@ command and wait for its answer before the next.
 | Bytes | Command |
 | --- | --- |
 | `01` | Version |
-| `02`, bit rate (2 bytes) | Bit rate in kbit/s: 125 (`02 7D 00`), 250 (`02 FA 00`), 500 (`02 F4 01`) or 1000 (`02 E8 03`). 0 (`02 00 00`) finds it, which takes up to 9 seconds and needs traffic. After a start it is 250. |
+| `02`, bit rate (2 bytes) | Bit rate in kbit/s: 125 (`02 7D 00`), 250 (`02 FA 00`), 500 (`02 F4 01`) or 1000 (`02 E8 03`). 0 (`02 00 00`) finds it. The answer comes at once, and the search then takes up to 9 seconds and needs traffic. The status says when it is over. After a start it is 250. |
 | `03`, history (1 byte) | Start the frames. History 0 begins now, 1 begins with the oldest frame in memory. |
 | `04` | Stop the frames. Recording into memory continues. |
 | `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. Until the adapter starts again, Revvia then says for each recording that frames are missing. |
@@ -305,7 +306,7 @@ needs an MTU of at least 41. A frame waits at most about 50 ms for others.
 | 0 | 1 | Format, `C3`. `C1` and `C2` were drafts. |
 | 1 | 1 | Number of frames |
 | 2 | 4 | Number of the first frame. All frames in memory are numbered in the order they were received. A gap between two packets means that this many are missing. Frames that the filter left out have no number. |
-| 6 | 4 | All frames lost so far, the sum of both kinds in the status |
+| 6 | 4 | All frames lost so far, the sum of both kinds in the status. It can be above 0 at the start of a recording, so only count what is added. |
 | 10 | 4 | All frames that the ID filter left out so far |
 | 14 | 1 | Filter in use when these frames were recorded: 0 none, 1 only the listed IDs, 2 all except the listed IDs. When it changes, a new packet begins. Another list with the same mode can't be seen here. |
 | 15 | 8 | Time of the first frame in microseconds since the start |
