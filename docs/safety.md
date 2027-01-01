@@ -171,7 +171,14 @@ signals. For a new firmware, somebody has to hold the button on the side.
 
 ## Untested
 
-**Sending with programs for other CAN adapters (version 2.2) was only tried with simulations.**
+**Version 2.2 was only tested at a desk,** with [a program](bench-tests.md#over-usb) on Linux and a
+simulated controller, on 2027-01-01. It adds sending with programs for other CAN adapters, and
+corrects the USB driver. All 12 tests passed three times in a row. Each time, about 6,000 sent
+frames arrived in order at 20, 250 and 500 kbit/s, and USB kept working when the port closed 150
+times while the adapter sent. Nobody tried it yet with python-can, SavvyCAN or `slcand`, with
+other devices on the bus, with Revvia, or with a real controller. Waking up after the computer
+slept and refused USB requests were only tried in simulations. On a completely full bus at 500 or
+1,000 kbit/s, USB isn't fast enough for every frame: about 2,100 and 1,300 arrived each second.
 
 **Version 2.1, with the connection over USB, was only tested at a desk,** with
 [a program](bench-tests.md#over-usb) on Linux and a simulated controller, on 2027-01-01. Its 10
