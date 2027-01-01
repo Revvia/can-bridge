@@ -618,6 +618,11 @@ def test_odd_input(_):
         # Without 06, so nothing can be allowed, and not 10 to 13
         for first in [*range(6), *range(7, 16), 255]:
             for size in (1, 2, 3, 10, 125, 200):
+                # It would clear the count of frames, but not their numbers. Until the adapter
+                # starts again, Revvia would say at each recording that frames are missing.
+                if (first, size) == (0x05, 1):
+                    continue
+
                 adapter.write(line_of("C", bytes([first] + [0] * (size - 1))))
                 adapter.wait(0.01)
 
@@ -638,7 +643,7 @@ def test_odd_input(_):
         # The answer shows that it still works.
         adapter.must(b"\x01")
 
-    return f"{len(lines)} lines, all commands, and {len(random_bytes)} random bytes"
+    return f"{len(lines)} lines, nearly all commands, and {len(random_bytes)} random bytes"
 
 
 class Bench:
