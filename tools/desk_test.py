@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests the real adapter over USB on a desk, in about two minutes.
+"""Tests the real adapter over USB on a desk, in about three minutes.
 
 usage: tools/desk_test.py
 

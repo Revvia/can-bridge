@@ -44,7 +44,7 @@ detail was checked. The others have not been done yet. With version 2.0, only pa
 
 Connect the adapter to the computer with a normal, uncut data cable, on the bus of test 13. Close everything else that uses its serial port.
 
-**Most of this runs by itself,** in about two minutes: `python3 tools/desk_test.py`, with the USB CAN adapter of test 17 and nothing else on the bus. It checks the name, that programs can't restart the adapter, a full bus, also with many commands, slow and hanging programs, slcan, odd input, and reading, writing and restarting, also when the port closes during a write. After each test, it looks whether the adapter restarted. What follows is what it can't see: the light, the buttons, Bluetooth and Revvia.
+**Most of this runs by itself,** in about three minutes: `python3 tools/desk_test.py`, with the USB CAN adapter of test 17 and nothing else on the bus. It checks the name, that programs can't restart the adapter, a full bus, also with many commands, slow and hanging programs, slcan, odd input, and reading, writing and restarting, also when the port closes during a write. After each test, it looks whether the adapter restarted. What follows is what it can't see: the light, the buttons, Bluetooth and Revvia.
 
 24. **Open it:** in Chrome or Edge, choose "USB CAN Adapter as serial port" on Revvia's Capture page and start. In the list, it is called "Revvia CAN Bridge". The light becomes steady blue or flickers green, and doesn't go dark for a moment first, which would be a restart.
 25. **Record** as in test 15, also with unplugging.
