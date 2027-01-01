@@ -185,9 +185,9 @@ program for other CAN adapters, for 15 seconds at each bit rate: about 1,880 fra
 
 Nobody tried it yet with python-can, SavvyCAN or `slcand`, on Windows or macOS, over USB on a
 phone, or for sending to other devices than a CANable. Shorter frames, of which more fit on the
-bus, and Revvia above 250 kbit/s weren't tried either. Three things were only tried in
-simulations: waking up after the computer slept, plugging USB in again while the adapter keeps
-its power, and USB requests that the adapter refuses.
+bus, and Revvia above 250 kbit/s weren't tried either. Linux put USB to
+sleep once while no program used it, and then the adapter answered without a restart. Three things were only tried in simulations: sleeping during a recording, plugging USB
+in again while the adapter keeps its power, and USB requests that the adapter refuses.
 
 What follows is about version 2.0. Version 2.1 was never published.
 
@@ -220,7 +220,8 @@ doesn't acknowledge frames either. The rest was only tested on a computer:
 - Everything else on the device: the other LED signals, forgetting the phones with the
   button, watchdog, memory use, running for more than 10 minutes
 - Pairing with nRF Connect, and with Chrome on Android, Windows and macOS. Also that it is
-  really refused outside the pairing time. A known laptop reconnected. With a known phone, that was not tried.
+  really refused outside the pairing time. A known laptop reconnected. With a known phone,
+  that was not tried.
 - That Bluetooth connections only get the numbers 0 and 1. The library has room for no
   others. USB shows the number while no program uses it: `# Bluetooth connection 0`.
 - That another phone can connect again after every kind of lost connection, and after
