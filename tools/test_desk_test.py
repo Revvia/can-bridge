@@ -74,9 +74,13 @@ class FakeCanable:
 
 class RunTest(unittest.TestCase):
     def test_notices_a_restart(self):
-        uptimes = iter([100, 100, 2, 2, 2])
+        starts = iter([5, 5.1, 90, 90, 90.1])
         tests = [("fine", lambda _: ""), ("restarts", lambda _: ""), ("fine", lambda _: "")]
-        self.assertEqual(desk.run(None, tests, lambda: next(uptimes)), 1)
+        self.assertEqual(desk.run(None, tests, lambda: next(starts)), 1)
+
+    def test_goes_on_when_the_adapter_is_gone(self):
+        starts = mock.Mock(side_effect=[5, desk.Failed("gone"), desk.Failed("gone"), 5, 5])
+        self.assertEqual(desk.run(None, [("", str), ("", str)], starts), 1)
 
 
 class SilentBusTest(unittest.TestCase):

@@ -360,7 +360,7 @@ def test_other_program(canable):
         adapter.write(line_of("B"))
         adapter.wait(0.2)
         start_flood(canable)
-        adapter.write(b"\rC\rS5\rO\r")
+        adapter.write(b"\rC\rS5\rZ0\rO\r")
         adapter.wait(1)
         adapter.reset()
         adapter.write(b"F\r")
@@ -395,7 +395,7 @@ def test_odd_input(_):
             adapter.write(line.encode() + b"\r")
             adapter.wait(0.01)
 
-        # Commands without a connection
+        # Commands without a connection, because some of these lines ended it
         for first in range(256):
             adapter.write(line_of("C", bytes([first])))
 
@@ -418,7 +418,7 @@ def test_odd_input(_):
 
     with Adapter(adapter_path()) as adapter:
         # As it was before
-        adapter.write(b"\rC\rS5\r")
+        adapter.write(b"\rC\rS5\rZ0\r")
         adapter.connect()
         adapter.must(b"\x02\xfa\x00")
         # The answer shows that it still works.
@@ -602,8 +602,8 @@ TESTS = [
 ]
 
 
-def adapter_uptime():
-    """In seconds. Waits for an adapter that just restarted."""
+def adapter_start():
+    """When it started, by the clock of this computer. Waits if that was just now."""
     end = time.monotonic() + 5
 
     while not glob.glob(ADAPTER) and time.monotonic() < end:
@@ -612,26 +612,33 @@ def adapter_uptime():
     with Adapter(adapter_path()) as adapter:
         adapter.connect()
 
-        return adapter.status().uptime / 1e6
+        status = adapter.status()
+
+        return time.monotonic() - status.uptime / 1e6
 
 
-def run(canable, tests, uptime=time.monotonic):
+def run(canable, tests, start_of_adapter=lambda: 0):
     """Returns how many failed."""
     failed = 0
-    started = time.monotonic() - uptime()
+    started = start_of_adapter()
 
     for name, test in tests:
         try:
             result = test(canable)
-            restarted = time.monotonic() - uptime() - started
-            expect(restarted < 1.5, "it restarted")
+            expect(start_of_adapter() - started < 1.5, "it restarted")
             print(f"ok      {name}: {result}", flush=True)
         except Unsafe:
             raise
         except Exception as error:  # Also damaged data. The others can still tell something.
             failed += 1
             print(f"FAILED  {name}: {error!r}", flush=True)
-            started = time.monotonic() - uptime()
+
+            # If it is gone, the next test says so.
+            with contextlib.suppress(Failed, OSError):
+                before, started = started, start_of_adapter()
+
+                if started - before >= 1.5:
+                    print("        The adapter restarted.", flush=True)
 
     return failed
 
@@ -644,7 +651,7 @@ def main():
         expect_empty_bus(canable)
         canable.close()
         expect_silent_bus()
-        failed = run(canable, TESTS, adapter_uptime)
+        failed = run(canable, TESTS, adapter_start)
     except Unsafe as error:
         sys.exit(f"STOPPED: {error}. Check that H and L only go to the CANable.")
     except Failed as error:
