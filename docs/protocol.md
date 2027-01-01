@@ -39,6 +39,10 @@ on Android and macOS. On Windows and Linux it pairs by itself, and in its
 [source](https://chromium.googlesource.com/chromium/src/+/main/content/browser/bluetooth/web_bluetooth_service_impl.cc)
 a failed read starts pairing in more cases than a failed write. On Linux, Web Bluetooth
 is [not fully supported](https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md).
+There, Chrome [keeps the connection of a paired adapter](https://chromium.googlesource.com/chromium/src/+/main/device/bluetooth/bluez/bluetooth_device_bluez.cc)
+after `device.gatt.disconnect()`. Then sending stays on, and nobody else can use the adapter. So
+before that, write `06 00`, wait for the answer, and write `04`. The adapter is free again when
+the computer disconnects it, when you hold the button for 3 seconds, or when it is unplugged.
 With the adapter, only Chrome on Linux and one phone were tried, and pairing worked.
 
 ## USB

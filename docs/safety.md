@@ -44,6 +44,8 @@ connected. Receiving works as before.
 
 The adapter sends nothing by itself, and doesn't confirm the frames of others, until a program
 turns sending on. That ends with the connection, and every new one begins with only listening.
+Chrome on Linux [keeps a Bluetooth connection](protocol.md#bluetooth) when a web page only
+disconnects, so sending can stay on.
 Frames that the adapter already took still go out, so that no message is cut in the middle.
 
 **It is a general CAN adapter. What is sent is up to the program,** like with every other adapter.
@@ -153,9 +155,15 @@ signals. For a new firmware, somebody has to hold the button on the side.
 
 ## Untested
 
-**Version 3.0** has a new way of sending over Bluetooth, and for Revvia over USB. It was only tested with
-simulations so far. Recording, USB, pairing and sending with other programs are as in
-version 2.2.
+**Version 3.0 was tried on 2027-01-01.** At a desk, [the program for USB](bench-tests.md#over-usb)
+passed all 12 tests, now also with command `14`: 2,000 frames arrived in order, about 1,370 each
+second at 250 kbit/s. When the port closed while a command with 20 frames was being sent, all 20
+still arrived. Revvia also read and changed the settings of a simulated controller over USB, and
+of the Votol controller in a Sondors Metacycle over Bluetooth.
+
+Not tried with version 3.0: command `14` at other bit rates than 250 kbit/s, and the new bit rates
+of command `02` (10, 20, 50, 83.3 and 100 kbit/s). What is listed below as not tried is also still
+not tried.
 
 **Version 2.2 was tried with one vehicle,** a Sondors Metacycle with a Votol controller, on 2027-01-01, with
 Revvia in Chrome on Linux over USB. Recording worked, also after USB was unplugged and plugged in
@@ -168,7 +176,7 @@ adapter sent. On a completely full bus with 8 bytes in each frame, USB passed on
 program for other CAN adapters, for 15 seconds at each bit rate: about 1,880 frames each second at
 250 kbit/s, 3,760 at 500 and 7,520 at 1,000.
 
-Nobody tried it yet with python-can, SavvyCAN or `slcand`, on Windows or macOS, or for sending to other devices than a CANable. Shorter frames, of which more fit on the
+Nobody tried it yet with python-can, SavvyCAN or `slcand`, on Windows or macOS, or for sending to other devices than that controller and a CANable. Shorter frames, of which more fit on the
 bus, and Revvia above 250 kbit/s weren't tried either. Linux put USB to sleep once while no
 program used it, and then the adapter answered without a restart. Three things were only tried
 in simulations: sleeping during a recording, plugging USB in again while the adapter keeps its
