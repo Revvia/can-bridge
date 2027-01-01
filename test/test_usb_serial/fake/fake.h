@@ -26,7 +26,6 @@ struct FakeUsb {
     // What the library's task should do next
     void (*deferred)(void *) = nullptr;
     bool mayRestart = true;
-    void (*onSent)(void *, const char *, int32_t, void *) = nullptr;
     int notified = 0;
     bool begun = false;
     bool startedAfterPort = false;
@@ -34,19 +33,30 @@ struct FakeUsb {
     uint32_t waited = 0;
 
     // The computer takes something, and the library says so.
-    void take() {
-        if (isOpen && isReading && !held.empty()) {
-            received += held.substr(0, portion);
-            held.erase(0, portion);
-
-            if (onSent) {
-                onSent(nullptr, "", 0, nullptr);
-            }
-        }
-    }
+    void take();
 };
 
 inline FakeUsb fakeUsb;
+
+enum xfer_result_t { XFER_RESULT_SUCCESS };
+extern "C" bool __wrap_cdcd_xfer_cb(uint8_t, uint8_t, xfer_result_t, uint32_t);
+// The library makes room for the next packet.
+extern "C" inline bool __real_cdcd_xfer_cb(uint8_t, uint8_t endpoint, xfer_result_t,
+                                           uint32_t size) {
+    if (endpoint == 0x84) {
+        fakeUsb.held.erase(0, size);
+    }
+
+    return true;
+}
+
+inline void FakeUsb::take() {
+    if (isOpen && isReading && !held.empty()) {
+        const std::string packet = held.substr(0, portion);
+        received += packet;
+        __wrap_cdcd_xfer_cb(0, 0x84, XFER_RESULT_SUCCESS, packet.size());
+    }
+}
 
 // What a real task would wait for, with nothing to do
 struct Idle : std::runtime_error {
@@ -54,9 +64,6 @@ struct Idle : std::runtime_error {
 };
 
 // The library
-using esp_event_base_t = const char *;
-using EventHandler = void (*)(void *, esp_event_base_t, int32_t, void *);
-constexpr int ARDUINO_USB_CDC_TX_EVENT = 5;
 constexpr int TUSB_CLASS_CDC = 2;
 constexpr int CDC_COMM_SUBCLASS_ABSTRACT_CONTROL_MODEL = 2;
 inline bool tud_cdc_connected() { return fakeUsb.isOpen; }
@@ -89,11 +96,6 @@ inline void libraryWorks() {
 
 struct USBCDC {
     void enableReboot(bool on) { fakeUsb.mayRestart = on; }
-    void onEvent(int event, EventHandler handler) {
-        if (event == ARDUINO_USB_CDC_TX_EVENT) {
-            fakeUsb.onSent = handler;
-        }
-    }
     void begin() { fakeUsb.begun = true; }
     int availableForWrite() {
         return fakeUsb.isOpen ? 64 - static_cast<int>(fakeUsb.held.size()) : 0;

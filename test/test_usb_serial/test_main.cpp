@@ -75,6 +75,13 @@ void sends_everything_in_order() {
     TEST_ASSERT_EQUAL(UsbSerial::kSize, port.room());
 }
 
+void only_a_sent_packet_makes_room() {
+    __wrap_cdcd_xfer_cb(0, 0x03, XFER_RESULT_SUCCESS, 64);
+    TEST_ASSERT_EQUAL(0, fakeUsb.notified);
+    __wrap_cdcd_xfer_cb(0, 0x84, XFER_RESULT_SUCCESS, 64);
+    TEST_ASSERT_EQUAL(1, fakeUsb.notified);
+}
+
 // An answer for another CAN program can be empty before its end.
 void writes_nothing() {
     send("");
@@ -158,6 +165,7 @@ int main() {
     RUN_TEST(has_its_own_name);
     RUN_TEST(no_program_can_restart_it);
     RUN_TEST(sends_everything_in_order);
+    RUN_TEST(only_a_sent_packet_makes_room);
     RUN_TEST(writes_nothing);
     RUN_TEST(waits_for_a_slow_computer);
     RUN_TEST(forgets_what_a_closed_program_did_not_take);

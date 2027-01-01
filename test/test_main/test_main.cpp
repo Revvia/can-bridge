@@ -706,6 +706,48 @@ void slcan_has_times() {
     output();
 }
 
+// Writing every line on its own was too slow for a full bus at 500 kbit/s.
+void slcan_writes_many_lines_at_once() {
+    type("O\r");
+    run(20);
+
+    for (const size_t left : {UsbSerial::kSize, size_t{100}}) {
+        // Those from the bus before
+        printFrames(now());
+        output();
+        std::string expected;
+
+        for (int i = 0; i < 50; i++) {
+            CanFrame frame;
+            frame.id = i;
+            frame.extended = true;
+            frame.dlc = 8;
+            // One of the program's own, which it doesn't get back
+            frame.fromSlcan = i == 20;
+            ring.push(frame);
+            char line[kSlcanLineSize];
+            expected += i == 20 ? "" : std::string(line, formatSlcan(frame, false, line));
+        }
+
+        computer.writes = 0;
+        computer.unread = UsbSerial::kSize - left;
+
+        // While there is only a little room, it gets free again after each time.
+        for (int i = 0; i < 100; i++) {
+            printFrames(now());
+        }
+
+        TEST_ASSERT_EQUAL_STRING(expected.c_str(), output().c_str());
+
+        if (left == UsbSerial::kSize) {
+            TEST_ASSERT_EQUAL(4, computer.writes);
+        }
+    }
+
+    computer.unread = 0;
+    TEST_ASSERT_FALSE(computer.overflowed);
+}
+
 // The light must not say that somebody is there.
 void slcan_notices_that_nobody_reads() {
     type("O\r");
@@ -859,6 +901,7 @@ int main() {
     RUN_TEST(slcan_changes_the_bit_rate);
     RUN_TEST(slcan_tells_about_problems);
     RUN_TEST(slcan_has_times);
+    RUN_TEST(slcan_writes_many_lines_at_once);
     RUN_TEST(slcan_notices_that_nobody_reads);
     RUN_TEST(slcan_next_to_bluetooth);
     RUN_TEST(slcan_proves_no_bit_rate);

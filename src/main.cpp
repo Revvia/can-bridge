@@ -33,6 +33,7 @@ constexpr size_t kRingCapacity = 4096;
 constexpr uint64_t kStatusIntervalUs = 1000000;
 constexpr int kPacketsPerLoop = 3;
 constexpr int kUsbBytesPerLoop = 1024;
+constexpr size_t kSlcanLinesAtOnce = 16;
 // When nobody took a frame for so long, the other program on USB is probably gone.
 constexpr uint64_t kSlcanPatienceUs = 5000000;
 // When no frame went out for so long, nobody on the bus confirms them. The longest frame takes
@@ -604,26 +605,37 @@ void printFrames(uint64_t nowUs) {
     }
 
     while (slcan.open && hasRoomForLine()) {
-        CanFrame frame;
+        CanFrame frames[kSlcanLinesAtOnce];
+        // What is left is for answers.
+        const size_t room = serial.room() / kSlcanLineSize - 2;
+        size_t count = 0;
 
         {
             std::lock_guard<std::mutex> guard(can.mutex());
             slcan.cursor.catchUp();
 
-            if (slcan.cursor.position() == slcan.cursor.end()) {
-                return;
+            while (count < std::min(room, kSlcanLinesAtOnce) &&
+                   slcan.cursor.position() != slcan.cursor.end()) {
+                frames[count++] = ring.at(slcan.cursor.position());
+                slcan.cursor.advance(1);
             }
-
-            frame = ring.at(slcan.cursor.position());
-            slcan.cursor.advance(1);
         }
 
-        if (frame.fromSlcan) {
-            continue;
+        if (count == 0) {
+            return;
         }
 
-        char line[kSlcanLineSize];
-        serial.write(line, formatSlcan(frame, slcan.withTime, line));
+        // Each write wakes another task, which is too slow for every single line.
+        char lines[kSlcanLinesAtOnce * kSlcanLineSize];
+        size_t size = 0;
+
+        for (size_t i = 0; i < count; i++) {
+            if (!frames[i].fromSlcan) {
+                size += formatSlcan(frames[i], slcan.withTime, lines + size);
+            }
+        }
+
+        serial.write(lines, size);
     }
 }
 

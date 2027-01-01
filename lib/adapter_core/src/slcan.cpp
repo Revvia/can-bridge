@@ -140,22 +140,27 @@ SlcanCommand parseSlcan(const char *line) {
 }
 
 size_t formatSlcan(const CanFrame &frame, bool withTime, char *out) {
-    const char kind = frame.extended ? (frame.remote ? 'R' : 'T')
-                                     : (frame.remote ? 'r' : 't');
-    size_t size = snprintf(out, kSlcanLineSize,
-                           frame.extended ? "%c%08" PRIX32 "%u" : "%c%03" PRIX32 "%u",
-                           kind, frame.id, frame.dlc > 8 ? 8 : frame.dlc);
+    // snprintf would be too slow for a full bus.
+    char *end = out;
+    const auto put = [&end](uint32_t value, int digits) {
+        for (int i = digits - 1; i >= 0; i--) {
+            *end++ = "0123456789ABCDEF"[value >> (4 * i) & 0x0F];
+        }
+    };
+
+    *end++ = frame.extended ? (frame.remote ? 'R' : 'T') : (frame.remote ? 'r' : 't');
+    put(frame.id, frame.extended ? 8 : 3);
+    put(frame.dlc > 8 ? 8 : frame.dlc, 1);
 
     for (uint8_t i = 0; i < frame.dataLength(); i++) {
-        size += snprintf(out + size, kSlcanLineSize - size, "%02X", frame.data[i]);
+        put(frame.data[i], 2);
     }
 
     if (withTime) {
-        size += snprintf(out + size, kSlcanLineSize - size, "%04X",
-                         static_cast<unsigned>(frame.timeUs / 1000 % 60000));
+        put(frame.timeUs / 1000 % 60000, 4);
     }
 
-    out[size++] = '\r';
+    *end++ = '\r';
 
-    return size;
+    return end - out;
 }

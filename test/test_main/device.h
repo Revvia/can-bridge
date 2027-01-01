@@ -53,6 +53,7 @@ struct FakeComputer {
     size_t unread = 0;
     // Something was written without room for it, and lost.
     bool overflowed = false;
+    int writes = 0;
 };
 
 inline FakeComputer computer;
@@ -77,6 +78,7 @@ void UsbSerial::write(const char *data, size_t size) {
 
     computer.overflowed = computer.overflowed || size > room();
     computer.output.append(data, size);
+    computer.writes += 1;
     computer.unread += computer.stuck ? size : 0;
 }
 

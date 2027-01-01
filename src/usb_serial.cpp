@@ -11,6 +11,9 @@
 #include <algorithm>
 #include <atomic>
 
+extern "C" bool __real_cdcd_xfer_cb(uint8_t port, uint8_t endpoint, xfer_result_t result,
+                                    uint32_t size);
+
 namespace {
 
 // Espressif's vendor ID, with the product ID of any serial port that is made with TinyUSB.
@@ -35,8 +38,6 @@ USBCDC &device() {
 
     return cdc;
 }
-
-void onSent(void *, esp_event_base_t, int32_t, void *) { xTaskNotifyGive(task); }
 
 // Only in the library's own task. As long as it has something left, it takes nothing more from
 // the computer.
@@ -66,6 +67,23 @@ void run(void *self) {
 // bytes away. Two frames could become another one then.
 extern "C" void __wrap_tud_cdc_rx_cb(uint8_t) { takeInput(nullptr); }
 
+// Also in front of the one of the Arduino core, which makes an event of every packet. Nobody
+// needs these, and they take too long for a full bus.
+extern "C" void __wrap_tud_cdc_tx_complete_cb(uint8_t) {}
+
+// In front of the library's own. Only after it there is room again for the next packet.
+extern "C" bool __wrap_cdcd_xfer_cb(uint8_t port, uint8_t endpoint, xfer_result_t result,
+                                    uint32_t size) {
+    constexpr uint8_t kSends = 0x80;
+    const bool done = __real_cdcd_xfer_cb(port, endpoint, result, size);
+
+    if (endpoint & kSends) {
+        xTaskNotifyGive(task);
+    }
+
+    return done;
+}
+
 // Runs before anything else needs memory, so nothing here can fail for lack of it.
 void UsbSerial::begin() {
     waiting = xStreamBufferCreate(kSize, 1);
@@ -76,7 +94,6 @@ void UsbSerial::begin() {
 
     // Otherwise a program could restart the adapter by opening the port, also on a vehicle.
     device().enableReboot(false);
-    device().onEvent(ARDUINO_USB_CDC_TX_EVENT, onSent);
     device().begin();
 
     USB.VID(kVendor);
