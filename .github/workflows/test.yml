@@ -49,6 +49,7 @@ jobs:
           firmware = pathlib.Path(".pio/build/atoms3-lite/firmware.bin").read_bytes()
           ours, original = (symbols[name].to_bytes(4, "little")
                             for name in ("__wrap_cdcd_xfer_cb", "cdcd_xfer_cb"))
-          # Our function calls the original one directly, so its address is nowhere.
+          # Our function calls the original one directly, so its address is nowhere. That is
+          # the better proof: ours is also in the data about the stack.
           assert ours in firmware and original not in firmware, "The table has another function"
           END
