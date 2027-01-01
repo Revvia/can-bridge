@@ -191,9 +191,9 @@ its power, and USB requests that the adapter refuses.
 
 What follows is about version 2.0. Version 2.1 was never published.
 
-**Version 2.0 was tried with the same controller,** on 2026-12-31, with Revvia in Chrome on Linux. Every setting that can be read over CAN was the
-same as with the blue Votol adapter. Then it changed one setting, the soft start level, and
-changed it back. Reading after each write showed exactly that, and no other setting had
+**Version 2.0 was tried with the same controller,** on 2026-12-31, with
+Revvia in Chrome on Linux. Every setting that can be read over CAN was the same as with the blue
+Votol adapter. Then it changed one setting, the soft start level, and changed it back. Reading after each write showed exactly that, and no other setting had
 changed. After writing, the controller restarted by itself, as the owner saw. Revvia sends
 `13` after a write, so that very likely works, but the CAN bus wasn't recorded. Nobody noted
 whether the settings were read before or after the restart, so [it isn't certain that they
@@ -220,7 +220,7 @@ doesn't acknowledge frames either. The rest was only tested on a computer:
 - Everything else on the device: the other LED signals, forgetting the phones with the
   button, watchdog, memory use, running for more than 10 minutes
 - Pairing with nRF Connect, and with Chrome on Android, Windows and macOS. Also that it is
-  really refused outside the pairing time, and that known phones reconnect.
+  really refused outside the pairing time. A known laptop reconnected, but no phone was tried.
 - That Bluetooth connections only get the numbers 0 and 1. The library has room for no
   others. USB shows the number while no program uses it: `# Bluetooth connection 0`.
 - That another phone can connect again after every kind of lost connection, and after

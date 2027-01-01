@@ -59,8 +59,7 @@ Before python-can 4.7, write `--listen-only=True`. Version 4.6 ignores that, but
 knows `--bus-kwargs listen_only=True`. SavvyCAN can't only
 listen: its setting for that only stops its own sending.
 
-**To also send,** which needs version 2.2 of the adapter, use `-o` in place of `-l`, or leave out
-`--listen-only`. Check the bit rate first.
+**To also send,** use `-o` in place of `-l`, or leave out `--listen-only`. Check the bit rate first.
 
 If the last program crashed, the recording can begin with a frame or two from before. To avoid
 that, unplug the adapter and plug it in again first.

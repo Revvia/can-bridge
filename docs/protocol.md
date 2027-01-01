@@ -39,7 +39,7 @@ on Android and macOS. On Windows and Linux it pairs by itself, and in its
 [source](https://chromium.googlesource.com/chromium/src/+/main/content/browser/bluetooth/web_bluetooth_service_impl.cc)
 a failed read starts pairing in more cases than a failed write. On Linux, Web Bluetooth
 is [not fully supported](https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md).
-With the adapter, only Chrome on Linux was tried, and pairing worked.
+With the adapter, only Chrome on Linux and one phone were tried, and pairing worked.
 
 ## USB
 
