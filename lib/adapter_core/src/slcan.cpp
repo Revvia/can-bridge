@@ -1,7 +1,5 @@
 #include "slcan.h"
 
-#include <cinttypes>
-#include <cstdio>
 #include <cstring>
 
 namespace {

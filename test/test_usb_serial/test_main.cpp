@@ -80,6 +80,11 @@ void only_a_sent_packet_makes_room() {
     TEST_ASSERT_EQUAL(0, fakeUsb.notified);
     __wrap_cdcd_xfer_cb(0, 0x84, XFER_RESULT_SUCCESS, 64);
     TEST_ASSERT_EQUAL(1, fakeUsb.notified);
+
+    // Before there is room, waking up would be for nothing.
+    fakeUsb.held = numbers(64);
+    fakeUsb.take();
+    TEST_ASSERT_EQUAL(0, fakeUsb.heldWhenNotified);
 }
 
 // An answer for another CAN program can be empty before its end.

@@ -27,6 +27,7 @@ struct FakeUsb {
     void (*deferred)(void *) = nullptr;
     bool mayRestart = true;
     int notified = 0;
+    size_t heldWhenNotified = 0;
     bool begun = false;
     bool startedAfterPort = false;
     int waits = 0;
@@ -176,7 +177,10 @@ inline size_t xStreamBufferReceive(StreamBufferHandle_t buffer, void *out, size_
 
     return size;
 }
-inline void xTaskNotifyGive(TaskHandle_t) { fakeUsb.notified += 1; }
+inline void xTaskNotifyGive(TaskHandle_t) {
+    fakeUsb.notified += 1;
+    fakeUsb.heldWhenNotified = fakeUsb.held.size();
+}
 // The computer does something while the task waits.
 inline uint32_t ulTaskNotifyTake(int, TickType_t ticks) {
     fakeUsb.waits += 1;

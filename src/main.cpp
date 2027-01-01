@@ -34,6 +34,11 @@ constexpr uint64_t kStatusIntervalUs = 1000000;
 constexpr int kPacketsPerLoop = 3;
 constexpr int kUsbBytesPerLoop = 1024;
 constexpr size_t kSlcanLinesAtOnce = 16;
+// Each time around the loop, far more than a bus can have. Without an end, a bus that is as
+// fast as USB would stop everything else.
+constexpr int kSlcanWritesPerLoop = 16;
+// Frames leave room for this many answers.
+constexpr size_t kSlcanAnswers = 16;
 // When nobody took a frame for so long, the other program on USB is probably gone.
 constexpr uint64_t kSlcanPatienceUs = 5000000;
 // When no frame went out for so long, nobody on the bus confirms them. The longest frame takes
@@ -525,6 +530,10 @@ bool hasRoomForLine() {
     return serial.room() >= 3 * kSlcanLineSize;
 }
 
+bool hasRoomForFrames() {
+    return serial.room() >= (kSlcanAnswers + 1) * kSlcanLineSize;
+}
+
 void handleUsb(uint64_t nowUs) {
     usbPort.budget = kUsbBytesPerLoop;
     bool isWaiting = false;
@@ -600,14 +609,13 @@ void printConnection() {
 
 // Writes only what fits, so that this never waits.
 void printFrames(uint64_t nowUs) {
-    if (hasRoomForLine()) {
+    if (hasRoomForFrames()) {
         slcan.roomAtUs = nowUs;
     }
 
-    while (slcan.open && hasRoomForLine()) {
+    for (int i = 0; i < kSlcanWritesPerLoop && slcan.open && hasRoomForFrames(); i++) {
         CanFrame frames[kSlcanLinesAtOnce];
-        // What is left is for answers.
-        const size_t room = serial.room() / kSlcanLineSize - 2;
+        const size_t room = serial.room() / kSlcanLineSize - kSlcanAnswers;
         size_t count = 0;
 
         {
@@ -629,9 +637,9 @@ void printFrames(uint64_t nowUs) {
         char lines[kSlcanLinesAtOnce * kSlcanLineSize];
         size_t size = 0;
 
-        for (size_t i = 0; i < count; i++) {
-            if (!frames[i].fromSlcan) {
-                size += formatSlcan(frames[i], slcan.withTime, lines + size);
+        for (size_t j = 0; j < count; j++) {
+            if (!frames[j].fromSlcan) {
+                size += formatSlcan(frames[j], slcan.withTime, lines + size);
             }
         }
 

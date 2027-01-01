@@ -711,7 +711,7 @@ void slcan_writes_many_lines_at_once() {
     type("O\r");
     run(20);
 
-    for (const size_t left : {UsbSerial::kSize, size_t{100}}) {
+    for (const size_t left : {UsbSerial::kSize, size_t{550}}) {
         // Those from the bus before
         printFrames(now());
         output();
@@ -746,6 +746,46 @@ void slcan_writes_many_lines_at_once() {
 
     computer.unread = 0;
     TEST_ASSERT_FALSE(computer.overflowed);
+}
+
+// Otherwise the watchdog would restart the adapter.
+void slcan_goes_on_when_the_bus_is_as_fast_as_usb() {
+    type("O\r");
+    run(20);
+    computer.writes = 0;
+    computer.onWrite = [] {
+        for (int i = 0; i < 16 && computer.writes < 1000; i++) {
+            ring.push(CanFrame());
+        }
+    };
+    ring.push(CanFrame());
+    printFrames(now());
+    computer.onWrite = nullptr;
+    TEST_ASSERT_GREATER_THAN(1, computer.writes);
+    TEST_ASSERT_LESS_THAN(100, computer.writes);
+}
+
+void slcan_frames_leave_room_for_answers() {
+    type("O\r");
+    run(20);
+    computer.stuck = true;
+
+    for (size_t left = 17 * kSlcanLineSize; left < 40 * kSlcanLineSize; left++) {
+        for (int i = 0; i < 20; i++) {
+            CanFrame frame;
+            frame.extended = true;
+            frame.dlc = 8;
+            ring.push(frame);
+        }
+
+        computer.unread = UsbSerial::kSize - left;
+        printFrames(now());
+        TEST_ASSERT_LESS_THAN(left, serial.room());
+        TEST_ASSERT_GREATER_OR_EQUAL(16 * kSlcanLineSize, serial.room());
+    }
+
+    computer.stuck = false;
+    computer.unread = 0;
 }
 
 // The light must not say that somebody is there.
@@ -902,6 +942,8 @@ int main() {
     RUN_TEST(slcan_tells_about_problems);
     RUN_TEST(slcan_has_times);
     RUN_TEST(slcan_writes_many_lines_at_once);
+    RUN_TEST(slcan_goes_on_when_the_bus_is_as_fast_as_usb);
+    RUN_TEST(slcan_frames_leave_room_for_answers);
     RUN_TEST(slcan_notices_that_nobody_reads);
     RUN_TEST(slcan_next_to_bluetooth);
     RUN_TEST(slcan_proves_no_bit_rate);
