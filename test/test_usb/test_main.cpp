@@ -5,6 +5,7 @@
 
 #include "slcan.h"
 #include "usb_link.h"
+#include "version.h"
 
 namespace {
 
@@ -219,10 +220,10 @@ void writes_only_what_fits() {
     f.type("");
     TEST_ASSERT_EQUAL_STRING("\r!G01020304BF7B\r", f.output().c_str());
 
-    // Frames leave room for an answer with settings.
+    // Frames leave room for every answer.
     uint8_t data[ClientLink::kMaxPacketSize] = {};
     const size_t reserved = 512;
-    const size_t answer = 2 * (2 + kSettingsSize) + 8;
+    const size_t answer = 2 * kVersionAnswerSize + 8;
     TEST_ASSERT_LESS_THAN(reserved, answer);
     f.port.free = 2 * sizeof(data) + 8 + reserved - 1;
     TEST_ASSERT_FALSE(f.usb.sendFrames(data, sizeof(data)));
@@ -230,10 +231,10 @@ void writes_only_what_fits() {
     TEST_ASSERT_TRUE(f.usb.sendFrames(data, sizeof(data)));
     f.output();
     f.port.free = answer;
-    TEST_ASSERT_TRUE(f.usb.answer(data, 2 + kSettingsSize));
+    TEST_ASSERT_TRUE(f.usb.answer(data, kVersionAnswerSize));
     TEST_ASSERT_EQUAL(answer, f.output().size());
     f.port.free = answer - 1;
-    TEST_ASSERT_FALSE(f.usb.answer(data, 2 + kSettingsSize));
+    TEST_ASSERT_FALSE(f.usb.answer(data, kVersionAnswerSize));
 }
 
 void leaves_other_lines_to_others() {

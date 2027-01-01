@@ -3,8 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "can_frame.h"
 #include "id_filter.h"
-#include "settings_block.h"
 
 // Commands from Bluetooth or USB. The first byte is the kind. Every kind has exactly
 // one valid length.
@@ -21,23 +21,10 @@ enum class CommandKind : uint8_t {
     FilterBegin = 0x08,
     FilterAdd = 0x09,
     FilterUse = 0x0a,
-    // For a Votol controller. Their answer comes when the controller has answered.
-    ReadSettings = 0x10,
-    ReadLive = 0x11,
-    WriteSettings = 0x12,
-    Restart = 0x13,
+    // 10 to 13 were for one kind of device in version 2. Never use them for something else.
+    // The answer comes when the frames are on the bus.
+    Send = 0x14,
 };
-
-// The controller has to answer these.
-constexpr bool isForController(CommandKind kind) {
-    return kind == CommandKind::ReadSettings || kind == CommandKind::ReadLive ||
-           kind == CommandKind::WriteSettings || kind == CommandKind::Restart;
-}
-
-// These change what the controller has or does.
-constexpr bool changesController(CommandKind kind) {
-    return kind == CommandKind::WriteSettings || kind == CommandKind::Restart;
-}
 
 // The second byte of the answer
 enum class CommandResult : uint8_t {
@@ -46,43 +33,34 @@ enum class CommandResult : uint8_t {
     BadLength = 2,
     BadValue = 3,
     Busy = 4,
-    // 5 was "nothing may be sent" in version 1. Never use it for something else.
-    // A command has to allow it first.
+    // 5, 7, 9 to 13 and 15 were used before version 3. Never use them for something else.
+    // SetMode has to allow it first.
     NotAllowed = 6,
-    RateNotProven = 7,
     BadFilter = 8,
-    // Only for commands to the controller
-    NotAnswered = 9,
-    Damaged = 10,
-    Refused = 11,
-    ReadFirst = 12,
-    OtherAdapter = 13,
+    // Not all of the frames got onto the bus.
     NotSent = 14,
-    MtuTooSmall = 15,
-    // Too many errors on the bus. Nothing is sent anymore on this connection.
+    // The same, or none of them, because of too many errors on the bus
     BusFailed = 16,
     // Another program uses the adapter, over USB or Bluetooth.
     InUse = 17,
 };
 
-// What SetMode allows
-enum class Permission : uint8_t { None = 0, Write = 1, Read = 2 };
+// For one Send
+constexpr size_t kMaxFramesToSend = 20;
 
 struct Command {
     CommandKind kind = CommandKind::Version;
     uint16_t bitrateKbit = 0;      // SetBitrate. 0 means find it.
     bool history = false;          // Start
-    Permission permission = Permission::None;  // SetMode
-    uint8_t seconds = 0;           // SetMode with Write
+    bool maySend = false;          // SetMode
     bool allExceptListed = false;  // FilterBegin
     IdRange range;                 // FilterAdd
-    uint8_t count = 0;             // FilterUse
-    uint8_t liveKind = 0;          // ReadLive
-    uint8_t settings[kSettingsSize] = {};  // WriteSettings
+    uint8_t count = 0;             // FilterUse and Send
+    FrameToSend frames[kMaxFramesToSend];  // Send
 };
 
-// The one that writes settings: they and their checksum
-constexpr size_t kMaxCommandSize = 1 + kSettingsSize + 2;
+// What fits into one write with the most common large MTU, 247
+constexpr size_t kMaxCommandSize = 244;
 
 // Only when this returns Ok, command is filled in.
 CommandResult parseCommand(const uint8_t *data, size_t length, Command &command);

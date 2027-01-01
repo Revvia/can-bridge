@@ -35,8 +35,6 @@ struct Status {
     // Ranges in the ID filter
     uint8_t filterSize = 0;
     uint32_t leftOut = 0;
-    // How long settings may still be written
-    uint8_t secondsToWrite = 0;
     // Another client uses the adapter, and not the one that gets this.
     bool inUse = false;
 };

@@ -4,63 +4,10 @@
 
 // PlatformIO doesn't build src/ for tests.
 #include "../../src/can_bus.cpp"
-#include "../recorded.h"
 
 namespace {
 
 constexpr uint64_t kSecond = 1000000;
-
-using Kind = CommandKind;
-
-void answer(const uint8_t (&data)[8]) {
-    twai_message_t message = {false, false, false, 0x3fe, 8, {}};
-    memcpy(message.data, data, 8);
-    hardware.waiting.push_back(message);
-}
-
-// The controller of a Metacycle, as far as it was recorded
-void controllerHears(const twai_message_t &message) {
-    static int blockFrames = 0;
-
-    if (blockFrames > 0) {
-        blockFrames -= 1;
-
-        if (blockFrames == 0) {
-            answer(kRecordedWriteAnswer);
-        }
-
-        return;
-    }
-
-    switch (message.data[0]) {
-        case 0x07:
-            blockFrames = 16;
-            return;
-        case 0x0a:
-            for (const auto &frame : kRecordedRead) {
-                answer(frame);
-            }
-
-            return;
-        case 0x00:
-            for (const auto &frame : kRecordedLiveAnswer) {
-                answer(frame);
-            }
-
-            return;
-        case 0x02:
-            answer(kRecordedRestartAnswer);
-    }
-}
-
-ControllerRequest requestFor(Kind kind) {
-    ControllerRequest request;
-    request.kind = kind;
-    request.client = 1;
-    memcpy(request.settings, kRecordedRead[0] + kBlockStart, kSettingsSize);
-
-    return request;
-}
 
 struct Fixture {
     CanFrame storage[64];
@@ -71,7 +18,6 @@ struct Fixture {
 
     Fixture() {
         hardware = FakeHardware();
-        hardware.onSent = controllerHears;
         CanBus::parkTransmitPin();
         can.begin();
     }
@@ -90,17 +36,33 @@ struct Fixture {
         }
     }
 
-    void allow(uint64_t writingUs = 60 * kSecond) {
-        can.allow(true, hardware.nowUs + writingUs);
+    // Frames with the IDs 1, 2, 3 and so on
+    CommandResult sendAll(std::vector<uint8_t> pauses) {
+        std::vector<FrameToSend> frames(pauses.size());
+
+        for (size_t i = 0; i < frames.size(); i++) {
+            frames[i].frame.id = i + 1;
+            frames[i].pauseMs = pauses[i];
+        }
+
+        return can.sendAll(frames.data(), frames.size());
     }
 
-    ControllerAnswer expect(CommandResult result) {
-        ControllerAnswer found;
-        TEST_ASSERT_TRUE(can.takeAnswer(found));
-        TEST_ASSERT_EQUAL(static_cast<int>(result),
-                          static_cast<int>(found.result));
+    void expectSent(CommandResult result, int sent) {
+        SendResult found;
+        TEST_ASSERT_TRUE(can.takeSendResult(found));
+        TEST_ASSERT_EQUAL(static_cast<int>(result), static_cast<int>(found.result));
+        TEST_ASSERT_EQUAL(sent, found.sent);
+        TEST_ASSERT_FALSE(can.takeSendResult(found));
+    }
 
-        return found;
+    void expectRefused(CommandResult expected) {
+        const size_t sent = hardware.sent.size();
+        TEST_ASSERT_EQUAL(static_cast<int>(expected), static_cast<int>(sendAll({0})));
+        SendResult found;
+        TEST_ASSERT_FALSE(can.takeSendResult(found));
+        run(20000);
+        TEST_ASSERT_EQUAL(sent, hardware.sent.size());
     }
 };
 
@@ -122,7 +84,6 @@ void listens_silently_from_the_start() {
     TEST_ASSERT_FALSE(stats.normalMode);
     TEST_ASSERT_TRUE(stats.state == BusState::Running);
     TEST_ASSERT_GREATER_THAN(900, stats.received);
-    TEST_ASSERT_TRUE(stats.rateProven);
 }
 
 void never_runs_when_the_chip_does_not_become_silent() {
@@ -190,66 +151,15 @@ void nothing_a_client_does_ends_the_silence() {
     TEST_ASSERT_FALSE(f.drove);
 }
 
-void opens_for_sending_only_with_a_proven_rate() {
-    Fixture f;
-    // Wrong rate: only errors
-    hardware.busKbit = 500;
-    f.allow();
-    f.run(2 * kSecond);
-    TEST_ASSERT_FALSE(f.drove);
-    // Quiet bus
-    hardware.busKbit = 250;
-    hardware.traffic = false;
-    f.run(2 * kSecond);
-    TEST_ASSERT_FALSE(f.drove);
-    hardware.traffic = true;
-    f.run(kSecond);
-    TEST_ASSERT_TRUE(hardware.controllerDrivesBus);
-    TEST_ASSERT_TRUE(f.can.stats().normalMode);
-    TEST_ASSERT_FALSE(f.can.stats().silent);
-}
-
-void changing_the_rate_ends_sending() {
-    for (const bool detect : {false, true}) {
-        Fixture f;
-        f.run(kSecond);
-        f.allow();
-        f.run(100000);
-        TEST_ASSERT_TRUE(hardware.controllerDrivesBus);
-        TEST_ASSERT_TRUE(detect ? f.can.detectBitrate()
-                                : f.can.setBitrate(250));
-        f.run(1000);
-        f.drove = false;
-        // Also when this rate is proven again
-        f.run(5 * kSecond);
-        TEST_ASSERT_TRUE(f.can.stats().rateProven);
-        TEST_ASSERT_FALSE(f.drove);
-    }
-}
-
-void a_search_never_sends() {
-    Fixture f;
-    hardware.busKbit = 1000;
-    f.can.detectBitrate();
-    f.run(20000);
-    TEST_ASSERT_TRUE(f.can.stats().detecting);
-    // It is found within this time, but the first rates are wrong.
-    f.allow();
-    f.run(1500000);
-    TEST_ASSERT_TRUE(f.can.stats().detecting);
-    TEST_ASSERT_FALSE(f.drove);
-}
-
 void sends_any_frame_when_that_is_allowed() {
     Fixture f;
     hardware.traffic = false;
-    hardware.onSent = nullptr;
     CanFrame frame;
     frame.id = 0x12345;
     frame.extended = true;
     frame.fromSlcan = true;
     TEST_ASSERT_FALSE(f.can.send(frame));
-    f.can.allowAnyFrame(true);
+    f.can.allowSending(true);
 
     for (uint8_t i = 0; i < 60; i++) {
         frame.data[0] = i;
@@ -269,10 +179,7 @@ void sends_any_frame_when_that_is_allowed() {
         TEST_ASSERT_TRUE(recorded.sent && recorded.fromSlcan);
     }
 
-    // The controller's rules still hold after it.
-    f.can.allowAnyFrame(false);
-    f.drove = false;
-    f.allow();
+    f.can.allowSending(false);
     f.run(2000);
     f.drove = false;
     f.run(kSecond);
@@ -284,7 +191,7 @@ void records_only_what_was_sent() {
     Fixture f;
     hardware.traffic = false;
     hardware.confirms = false;
-    f.can.allowAnyFrame(true);
+    f.can.allowSending(true);
 
     for (uint8_t i = 0; i < 3; i++) {
         CanFrame frame;
@@ -300,7 +207,7 @@ void records_only_what_was_sent() {
     TEST_ASSERT_EQUAL(2, f.can.stats().sent);
     TEST_ASSERT_EQUAL_HEX32(1, f.ring.at(f.ring.oldest() + 1).id);
     // What was never sent isn't recorded when it closes.
-    f.can.allowAnyFrame(false);
+    f.can.allowSending(false);
     f.run(50000);
     TEST_ASSERT_TRUE(f.can.stats().normalMode);
     f.run(100000);
@@ -311,7 +218,7 @@ void records_only_what_was_sent() {
 void any_frame_goes_on_after_a_bus_off() {
     Fixture f;
     hardware.traffic = false;
-    f.can.allowAnyFrame(true);
+    f.can.allowSending(true);
     f.run(10000);
     hardware.confirms = false;
 
@@ -343,14 +250,14 @@ void sends_all_last_frames() {
     Fixture f;
     hardware.traffic = false;
     hardware.sendUs = 13000;
-    f.can.allowAnyFrame(true);
+    f.can.allowSending(true);
 
     for (int i = 0; i < 100; i++) {
         TEST_ASSERT_TRUE(f.can.send(CanFrame()));
     }
 
     f.run(10000);
-    f.can.allowAnyFrame(false);
+    f.can.allowSending(false);
     TEST_ASSERT_FALSE(f.can.send(CanFrame()));
     f.run(1400000);
     TEST_ASSERT_EQUAL(100, hardware.sent.size());
@@ -364,7 +271,7 @@ void refuses_frames_while_it_searches_the_bit_rate() {
     hardware.traffic = false;
     f.can.detectBitrate();
     f.run(50000);
-    f.can.allowAnyFrame(true);
+    f.can.allowSending(true);
     TEST_ASSERT_FALSE(f.can.send(CanFrame()));
     f.can.setBitrate(250);
     TEST_ASSERT_TRUE(f.can.send(CanFrame()));
@@ -384,7 +291,7 @@ void opens_at_every_bit_rate() {
 void a_new_rate_drops_what_waits() {
     Fixture f;
     hardware.traffic = false;
-    f.can.allowAnyFrame(true);
+    f.can.allowSending(true);
     CanFrame frame;
     frame.id = 1;
     TEST_ASSERT_TRUE(f.can.send(frame));
@@ -397,265 +304,195 @@ void a_new_rate_drops_what_waits() {
     TEST_ASSERT_EQUAL(50, hardware.kbit);
 }
 
-void sending_ends_at_once() {
-    Fixture f;
-    f.run(kSecond);
-    f.allow();
-    f.run(100000);
-    TEST_ASSERT_TRUE(hardware.controllerDrivesBus);
-    f.can.allow(false, 0);
-    f.run(2000);
-    TEST_ASSERT_FALSE(hardware.controllerDrivesBus);
-}
+constexpr auto kOk = static_cast<int>(CommandResult::Ok);
 
-void bus_off_ends_sending() {
+void sends_several_frames_in_order() {
     Fixture f;
-    f.run(kSecond);
-    f.allow();
-    f.run(100000);
-    hardware.busOff = true;
-    f.run(1000);
-    TEST_ASSERT_EQUAL(1, f.can.stats().busOffCount);
-    // The permission must end, even when somebody clears the numbers at the same time.
-    f.can.clear();
-    TEST_ASSERT_EQUAL(0, f.can.stats().busOffCount);
-    TEST_ASSERT_EQUAL(1, f.can.stats().busOffTotal);
-    f.drove = false;
-    f.run(5 * kSecond);
-    TEST_ASSERT_FALSE(f.drove);
-    TEST_ASSERT_TRUE(f.can.stats().silent);
-}
-
-void does_not_send_while_the_bus_is_not_open_for_it() {
-    Fixture f;
-    f.run(kSecond);
-    TEST_ASSERT_TRUE(f.can.ask(requestFor(Kind::ReadSettings)));
-    // One at a time
-    TEST_ASSERT_FALSE(f.can.ask(requestFor(Kind::ReadSettings)));
-    f.run(ControllerTalk::kOpenUs + 10000);
-    TEST_ASSERT_FALSE(f.drove);
-    TEST_ASSERT_EQUAL(0, hardware.sent.size());
-    f.expect(CommandResult::NotSent);
-    TEST_ASSERT_TRUE(f.can.ask(requestFor(Kind::ReadSettings)));
-}
-
-void talks_to_a_controller() {
-    Fixture f;
-    f.run(kSecond);
-    // Recorded although the filter doesn't want it
-    IdFilter filter(false);
-    filter.add({1, 1, false});
-    f.can.setFilter(filter);
-    f.allow();
+    f.expectRefused(CommandResult::NotAllowed);
+    f.can.allowSending(true);
     // Right after it was allowed, when the bus isn't open yet
-    f.can.ask(requestFor(Kind::ReadSettings));
-    f.run(100000);
-    ControllerAnswer answer = f.expect(CommandResult::Ok);
-    TEST_ASSERT_EQUAL(kSettingsSize, answer.size);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(kRecordedRead[0] + kBlockStart, answer.data,
-                                 kSettingsSize);
-    TEST_ASSERT_EQUAL(1, hardware.sent.size());
-    TEST_ASSERT_EQUAL(1, f.can.stats().sent);
-    TEST_ASSERT_EQUAL(0, f.can.stats().sentChanges);
-    const twai_message_t &message = hardware.sent[0];
-    TEST_ASSERT_EQUAL_HEX32(0x3ff, message.identifier);
-    TEST_ASSERT_FALSE(message.extd);
-    TEST_ASSERT_FALSE(message.rtr);
-    TEST_ASSERT_EQUAL(8, message.data_length_code);
-    const CanFrame &recorded = f.ring.at(f.ring.next() - 1);
-    TEST_ASSERT_TRUE(recorded.sent);
-    TEST_ASSERT_EQUAL_HEX32(0x3ff, recorded.id);
-    TEST_ASSERT_EQUAL(8, recorded.dlc);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(message.data, recorded.data, 8);
+    TEST_ASSERT_EQUAL(kOk, static_cast<int>(f.sendAll(std::vector<uint8_t>(20, 0))));
+    f.run(20000);
+    TEST_ASSERT_EQUAL(20, hardware.sent.size());
 
-    f.can.ask(requestFor(Kind::ReadLive));
-    f.run(100000);
-    TEST_ASSERT_EQUAL(kLiveSize, f.expect(CommandResult::Ok).size);
-    TEST_ASSERT_EQUAL(0, f.can.stats().sentChanges);
-
-    f.can.ask(requestFor(Kind::WriteSettings));
-    f.run(200000);
-    f.expect(CommandResult::Ok);
-    TEST_ASSERT_EQUAL(17, f.can.stats().sentChanges);
-    TEST_ASSERT_EQUAL(1 + 2 + 17, hardware.sent.size());
-
-    for (const twai_message_t &sent : hardware.sent) {
-        TEST_ASSERT_EQUAL_HEX32(0x3ff, sent.identifier);
+    for (size_t i = 0; i < 20; i++) {
+        TEST_ASSERT_EQUAL_HEX32(i + 1, hardware.sent[i].identifier);
     }
 
-    f.run(ControllerTalk::kStoringUs);
-    f.can.ask(requestFor(Kind::Restart));
-    f.run(100000);
-    f.expect(CommandResult::Ok);
-    TEST_ASSERT_EQUAL(18, f.can.stats().sentChanges);
-    f.can.clear();
-    TEST_ASSERT_EQUAL(0, f.can.stats().sentChanges);
+    // No others before somebody knows about these
+    TEST_ASSERT_EQUAL(static_cast<int>(CommandResult::Busy), static_cast<int>(f.sendAll({0})));
+    f.expectSent(CommandResult::Ok, 20);
+    TEST_ASSERT_EQUAL(kOk, static_cast<int>(f.sendAll({0, 0})));
+    f.run(5000);
+    f.expectSent(CommandResult::Ok, 2);
+    TEST_ASSERT_EQUAL(22, f.can.stats().sent);
 }
 
-void a_frame_that_nobody_confirms_does_not_stay_on_the_bus() {
-    Fixture f;
-    f.run(kSecond);
-    f.allow();
-    f.run(100000);
-    hardware.confirms = false;
-    const int installs = hardware.installs;
-    f.can.ask(requestFor(Kind::ReadLive));
-    f.run(1000);
-    f.expect(CommandResult::ReadFirst);
-    f.can.ask(requestFor(Kind::ReadSettings));
-    f.run(ControllerTalk::kFrameUs - 10000);
-    TEST_ASSERT_EQUAL(1, hardware.sent.size());
-    f.run(40000);
-    f.expect(CommandResult::NotAnswered);
-    // The hardware would repeat it forever otherwise.
-    TEST_ASSERT_GREATER_THAN(installs, hardware.installs);
-    TEST_ASSERT_EQUAL(0, f.can.stats().sent);
-    // It can try again after proving the bit rate again.
-    hardware.confirms = true;
-    f.can.ask(requestFor(Kind::ReadSettings));
-    f.run(200000);
-    f.expect(CommandResult::Ok);
-}
+std::vector<uint64_t> sentAtUs;
 
-void losing_the_permission_ends_a_request() {
-    Fixture f;
-    f.run(kSecond);
-    f.allow();
-    f.can.ask(requestFor(Kind::ReadSettings));
-    f.run(200000);
-    f.expect(CommandResult::Ok);
-    hardware.onSent = nullptr;
-    f.can.ask(requestFor(Kind::WriteSettings));
+void waits_between_frames() {
+    for (const uint64_t sendUs : {0, 3000}) {
+        Fixture f;
+        hardware.sendUs = sendUs;
+        sentAtUs.clear();
+        hardware.onSent = [](const twai_message_t &) { sentAtUs.push_back(hardware.nowUs); };
+        f.can.allowSending(true);
+        f.sendAll({0, 50, 0, 255, 255, 255, 3});
+        // Longer than without pauses, and nobody is there anymore
+        f.run(30000);
+        f.can.allowSending(false);
+        f.run(900000);
+        TEST_ASSERT_EQUAL(7, sentAtUs.size());
+        const uint64_t pauses[] = {0, 50, 0, 255, 255, 255, 3};
 
-    while (hardware.sent.size() < 6) {
-        f.run(1000);
+        for (size_t i = 1; i < 7; i++) {
+            const uint64_t gap = sentAtUs[i] - sentAtUs[i - 1];
+            TEST_ASSERT_GREATER_OR_EQUAL(pauses[i] * 1000, gap);
+            TEST_ASSERT_LESS_THAN(pauses[i] * 1000 + sendUs + 3000, gap);
+        }
+
+        f.expectSent(CommandResult::Ok, 7);
+        f.run(200000);
+        TEST_ASSERT_TRUE(f.can.stats().silent);
     }
+}
 
-    f.can.allow(false, 0);
-    f.run(3000);
-    TEST_ASSERT_FALSE(hardware.controllerDrivesBus);
-    f.expect(CommandResult::NotSent);
-    f.run(kSecond);
+// Half of a message can be worse than none, so it doesn't end with the client.
+void what_was_handed_over_goes_out() {
+    Fixture f;
+    hardware.sendUs = 2000;
+    f.can.allowSending(true);
+    f.sendAll(std::vector<uint8_t>(20, 1));
+    f.run(10000);
     TEST_ASSERT_LESS_THAN(8, hardware.sent.size());
-}
-
-// A write waits after one that was refused.
-struct WaitingWrite : Fixture {
-    WaitingWrite() {
-        run(kSecond);
-        allow();
-        can.ask(requestFor(Kind::ReadSettings));
-        run(200000);
-        expect(CommandResult::Ok);
-        hardware.onSent = [](const twai_message_t &) {
-            if (hardware.sent.size() == 18) {
-                answer({0xaa});
-            }
-        };
-        can.ask(requestFor(Kind::WriteSettings));
-        run(100000);
-        expect(CommandResult::Refused);
-        can.ask(requestFor(Kind::WriteSettings));
-        run(1000);
-        TEST_ASSERT_EQUAL(18, hardware.sent.size());
-    }
-};
-
-void a_waiting_write_ends_with_its_permission() {
-    {
-        WaitingWrite f;
-        // Both before the task notices anything
-        f.can.allow(false, 0);
-        f.allow();
-        f.run(1000);
-        f.expect(CommandResult::NotSent);
-        f.run(3 * kSecond);
-        TEST_ASSERT_EQUAL(18, hardware.sent.size());
-    }
-    {
-        WaitingWrite f;
-        f.allow(100000);
-        f.run(3 * kSecond);
-        f.expect(CommandResult::NotSent);
-        TEST_ASSERT_EQUAL(18, hardware.sent.size());
-    }
-    {
-        // Otherwise it goes on.
-        WaitingWrite f;
-        f.run(3 * kSecond);
-        TEST_ASSERT_EQUAL(18 + 17, hardware.sent.size());
-    }
-}
-
-void a_write_that_began_goes_on() {
-    WaitingWrite f;
-
-    while (hardware.sent.size() < 20) {
-        f.run(1000);
-    }
-
-    f.allow(0);
-    f.run(100000);
-    TEST_ASSERT_EQUAL(18 + 17, hardware.sent.size());
-}
-
-void reading_needs_no_permission_to_write() {
-    Fixture f;
-    f.run(kSecond);
-    f.can.allow(true, 0);
-    f.can.ask(requestFor(Kind::ReadSettings));
+    f.can.allowSending(false);
+    // It would be lost with another bit rate.
+    TEST_ASSERT_FALSE(f.can.setBitrate(500));
+    TEST_ASSERT_FALSE(f.can.detectBitrate());
     f.run(200000);
-    f.expect(CommandResult::Ok);
-    f.can.ask(requestFor(Kind::ReadLive));
-    f.run(100000);
-    f.expect(CommandResult::Ok);
-    f.can.ask(requestFor(Kind::WriteSettings));
-    f.run(100000);
-    f.expect(CommandResult::NotSent);
-    TEST_ASSERT_EQUAL(0, f.can.stats().sentChanges);
+    TEST_ASSERT_EQUAL(20, hardware.sent.size());
+    f.expectSent(CommandResult::Ok, 20);
+    TEST_ASSERT_TRUE(f.can.stats().silent);
+    TEST_ASSERT_TRUE(f.can.setBitrate(500));
 }
 
-void only_opens_at_the_rate_of_the_controller() {
+void gives_up_when_nobody_confirms() {
     Fixture f;
-    hardware.busKbit = 500;
+    f.can.allowSending(true);
+    f.sendAll({0, 0});
+    f.run(5000);
+    f.expectSent(CommandResult::Ok, 2);
+    hardware.confirms = false;
+    hardware.sent.clear();
+    const int installs = hardware.installs;
+    f.sendAll({0, 0, 100, 0});
+    f.run(190000);
+    SendResult found;
+    TEST_ASSERT_FALSE(f.can.takeSendResult(found));
+    f.run(20000);
+    f.expectSent(CommandResult::NotSent, 0);
+    // The hardware would repeat them forever otherwise.
+    TEST_ASSERT_GREATER_THAN(installs, hardware.installs);
+    hardware.confirms = true;
+    f.run(kSecond);
+    // The last two never got there.
+    TEST_ASSERT_EQUAL(2, hardware.sent.size());
+    TEST_ASSERT_TRUE(f.can.stats().normalMode);
+    f.sendAll({0});
+    f.run(5000);
+    f.expectSent(CommandResult::Ok, 1);
+}
+
+// In the middle of them, in every way that a frame can get lost
+void nothing_goes_out_after_a_lost_frame() {
+    for (int way = 0; way < 4; way++) {
+        Fixture f;
+        f.can.allowSending(true);
+        f.sendAll({0, 0, 50, 0, 50, 0});
+        f.run(10000);
+        TEST_ASSERT_EQUAL(2, hardware.sent.size());
+
+        if (way == 0) {
+            hardware.refusesFrames = true;
+            f.run(45000);
+            hardware.refusesFrames = false;
+        } else if (way == 1) {
+            hardware.busOff = true;
+        } else if (way == 2) {
+            hardware.confirms = false;
+            f.run(45000);
+            TEST_ASSERT_EQUAL(4, hardware.sent.size());
+            hardware.busOff = true;
+        } else {
+            hardware.confirms = false;
+            f.run(260000);
+            hardware.confirms = true;
+        }
+
+        f.run(20000);
+        const bool isBusOff = way == 1 || way == 2;
+        f.expectSent(isBusOff ? CommandResult::BusFailed : CommandResult::NotSent, 2);
+        const size_t sent = hardware.sent.size();
+
+        if (isBusOff) {
+            f.expectRefused(CommandResult::BusFailed);
+        }
+
+        f.run(1500000);
+        TEST_ASSERT_EQUAL(sent, hardware.sent.size());
+        hardware.confirms = true;
+        f.sendAll({0});
+        f.run(10000);
+        f.expectSent(CommandResult::Ok, 1);
+    }
+}
+
+void sends_nothing_while_the_bit_rate_changes() {
+    Fixture f;
+    f.can.allowSending(true);
+    f.run(10000);
     f.can.setBitrate(500);
-    f.run(kSecond);
-    TEST_ASSERT_TRUE(f.can.stats().rateProven);
-    f.allow();
-    f.run(kSecond);
+    f.expectRefused(CommandResult::Busy);
+    hardware.traffic = false;
+    f.can.detectBitrate();
+    f.run(50000);
+    f.drove = false;
+    f.expectRefused(CommandResult::Busy);
     TEST_ASSERT_FALSE(f.drove);
 }
 
-void an_answer_just_before_closing_counts() {
+// Another program's frames can still be on their way.
+void counts_only_its_own_frames() {
     Fixture f;
-    f.run(kSecond);
-    f.allow();
-    hardware.onSent = nullptr;
-    hardware.confirms = false;
-    f.can.ask(requestFor(Kind::ReadSettings));
+    hardware.sendUs = 2000;
+    f.can.allowSending(true);
+    CanFrame other;
+    other.fromSlcan = true;
 
-    while (hardware.sent.empty()) {
-        f.can.step();
+    for (int i = 0; i < 5; i++) {
+        f.can.send(other);
     }
 
-    // It is in the driver, and the task didn't look yet.
-    hardware.alerts |= TWAI_ALERT_TX_SUCCESS;
-    controllerHears(hardware.sent[0]);
-    f.can.allow(false, 0);
+    f.sendAll({0, 0});
+    f.run(8000);
+    SendResult found;
+    TEST_ASSERT_FALSE(f.can.takeSendResult(found));
     f.run(20000);
-    f.expect(CommandResult::Ok);
-    TEST_ASSERT_EQUAL(1, f.can.stats().sent);
+    f.expectSent(CommandResult::Ok, 2);
+    TEST_ASSERT_EQUAL(7, hardware.sent.size());
 }
 
-void a_frame_that_the_driver_refuses_is_reported() {
+void fails_when_the_bus_does_not_open() {
     Fixture f;
-    f.run(kSecond);
-    f.allow();
-    f.run(100000);
-    hardware.refusesFrames = true;
-    f.can.ask(requestFor(Kind::ReadSettings));
-    f.run(3000);
-    f.expect(CommandResult::NotSent);
+    f.run(10000);
+    hardware.startFails = true;
+    f.can.allowSending(true);
+    f.sendAll({0, 0});
+    f.run(250000);
+    f.expectSent(CommandResult::NotSent, 0);
+    hardware.startFails = false;
+    f.run(2 * kSecond);
+    TEST_ASSERT_EQUAL(0, hardware.sent.size());
 }
 
 void records_exactly_what_was_on_the_bus() {
@@ -805,7 +642,6 @@ void finding_the_rate_ignores_the_filter() {
     const CanStats stats = f.can.stats();
     TEST_ASSERT_FALSE(stats.detecting);
     TEST_ASSERT_EQUAL(500, stats.bitrateKbit);
-    TEST_ASSERT_TRUE(stats.rateProven);
     TEST_ASSERT_EQUAL(stats.received, stats.leftOut);
 }
 
@@ -815,9 +651,6 @@ int main() {
     RUN_TEST(never_runs_when_the_chip_does_not_become_silent);
     RUN_TEST(says_that_a_change_is_still_to_come);
     RUN_TEST(nothing_a_client_does_ends_the_silence);
-    RUN_TEST(opens_for_sending_only_with_a_proven_rate);
-    RUN_TEST(changing_the_rate_ends_sending);
-    RUN_TEST(a_search_never_sends);
     RUN_TEST(sends_any_frame_when_that_is_allowed);
     RUN_TEST(records_only_what_was_sent);
     RUN_TEST(any_frame_goes_on_after_a_bus_off);
@@ -825,18 +658,14 @@ int main() {
     RUN_TEST(refuses_frames_while_it_searches_the_bit_rate);
     RUN_TEST(opens_at_every_bit_rate);
     RUN_TEST(a_new_rate_drops_what_waits);
-    RUN_TEST(sending_ends_at_once);
-    RUN_TEST(bus_off_ends_sending);
-    RUN_TEST(does_not_send_while_the_bus_is_not_open_for_it);
-    RUN_TEST(talks_to_a_controller);
-    RUN_TEST(a_frame_that_nobody_confirms_does_not_stay_on_the_bus);
-    RUN_TEST(losing_the_permission_ends_a_request);
-    RUN_TEST(a_waiting_write_ends_with_its_permission);
-    RUN_TEST(a_write_that_began_goes_on);
-    RUN_TEST(reading_needs_no_permission_to_write);
-    RUN_TEST(only_opens_at_the_rate_of_the_controller);
-    RUN_TEST(an_answer_just_before_closing_counts);
-    RUN_TEST(a_frame_that_the_driver_refuses_is_reported);
+    RUN_TEST(sends_several_frames_in_order);
+    RUN_TEST(waits_between_frames);
+    RUN_TEST(what_was_handed_over_goes_out);
+    RUN_TEST(gives_up_when_nobody_confirms);
+    RUN_TEST(nothing_goes_out_after_a_lost_frame);
+    RUN_TEST(sends_nothing_while_the_bit_rate_changes);
+    RUN_TEST(counts_only_its_own_frames);
+    RUN_TEST(fails_when_the_bus_does_not_open);
     RUN_TEST(records_exactly_what_was_on_the_bus);
     RUN_TEST(counts_every_loss_once);
     RUN_TEST(filter_can_leave_out_what_is_listed);

@@ -22,7 +22,7 @@ char name(Color color) {
             return color.red > 0 ? 'W' : 'C';
         }
 
-        return color.red > 0 ? 'P' : 'B';
+        return 'B';
     }
 
     if (color.red > 0) {
@@ -117,24 +117,25 @@ void errors_blink_three_times() {
     TEST_ASSERT_EQUAL('B', name(led.at(33000 * kMs)));
 }
 
-void blinks_twice_while_writing_is_allowed() {
-    LedPatterns led;
-    led.setMayWrite(true);
-    TEST_ASSERT_EQUAL_STRING("P.P.......P.P.......", show(led, 20).c_str());
-}
-
-void every_sent_frame_shows_but_not_too_fast() {
-    LedPatterns led;
-    led.setConnected(true);
-    led.setMayWrite(true);
-    led.sent(30000 * kMs);
-    TEST_ASSERT_EQUAL_STRING("OOOO..", show(led, 6).c_str());
-
-    LedPatterns busy;
-    busy.setMayWrite(true);
-    TEST_ASSERT_EQUAL_STRING(
-        "OOOO..OOOO..",
-        show(busy, 12, [&](uint64_t now) { busy.sent(now); }).c_str());
+void sending_flickers_orange() {
+    for (const bool connected : {false, true}) {
+        LedPatterns led;
+        led.setConnected(connected);
+        const auto send = [&](uint64_t now) { led.sent(now); };
+        TEST_ASSERT_EQUAL_STRING("O.OO.O.OO.", show(led, 10, send).c_str());
+        const auto both = [&](uint64_t now) {
+            led.sent(now);
+            led.received(now);
+        };
+        TEST_ASSERT_EQUAL_STRING("OGOOGOGOOG", show(led, 10, both).c_str());
+        // It ends after the last one, and a problem is more important.
+        led.sent(40000 * kMs);
+        TEST_ASSERT_EQUAL('O', name(led.at(40250 * kMs)));
+        led.busError(40000 * kMs);
+        TEST_ASSERT_NOT_EQUAL('O', name(led.at(40250 * kMs)));
+        // Steady when connected, and the end of a pulse when not
+        TEST_ASSERT_EQUAL(connected ? 'B' : '.', name(led.at(44500 * kMs)));
+    }
 }
 
 void broken_hardware_is_long_red() {
@@ -212,7 +213,6 @@ void never_brighter_than_the_limit() {
     uint8_t brightest = 0;
 
     for (uint64_t ms = 1000; ms < 20000; ms += 7) {
-        led.setMayWrite(ms > 6000 && ms < 9000);
         led.setConnected(ms > 4000);
         led.setPairing(ms > 12000 && ms < 14000);
         led.setBroken(ms > 15000 && ms < 17000);
@@ -240,8 +240,7 @@ int main() {
     RUN_TEST(receiving_flickers_at_the_same_speed_on_a_busy_bus);
     RUN_TEST(receiving_ends_after_the_last_frame);
     RUN_TEST(errors_blink_three_times);
-    RUN_TEST(blinks_twice_while_writing_is_allowed);
-    RUN_TEST(every_sent_frame_shows_but_not_too_fast);
+    RUN_TEST(sending_flickers_orange);
     RUN_TEST(broken_hardware_is_long_red);
     RUN_TEST(pairing_blinks_evenly_and_comes_first);
     RUN_TEST(deleting_bonds_is_long_white);

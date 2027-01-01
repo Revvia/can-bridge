@@ -38,4 +38,11 @@ struct CanFrame {
     }
 };
 
+// A frame to send, and how long to wait before it
+struct FrameToSend {
+    CanFrame frame;
+    // At least this long after the frame before it was sent
+    uint8_t pauseMs = 0;
+};
+
 static_assert(sizeof(CanFrame) == 24, "The memory for the frames would grow");

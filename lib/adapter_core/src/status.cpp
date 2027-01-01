@@ -25,5 +25,6 @@ void encodeStatus(const Status &status, uint8_t (&out)[kStatusSize]) {
     writer.u64(status.uptimeUs);
     writer.u8(status.filterSize);
     writer.u32(status.leftOut);
-    writer.u8(status.secondsToWrite);
+    // Was the time for writing in version 2
+    writer.u8(0);
 }

@@ -145,15 +145,12 @@ command and wait for its answer before the next.
 | `03`, history (1 byte) | Start the frames. History 0 begins now, 1 begins with the oldest frame in memory. |
 | `04` | Stop the frames. Recording into memory continues. |
 | `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. Until the adapter starts again, Revvia then says for each recording that frames are missing. |
-| `06`, mode (1 byte), seconds (1 byte) | What may be sent. Mode 0 with 0 seconds: nothing, the adapter only listens. Mode 2 with 0 seconds: only reading, until this connection ends. Mode 1 with 1 to 60 seconds: also writing, for this long. See [allowing to send](#allowing-to-send). |
+| `06`, mode (1 byte) | 0: only listen, as after each connection. 1: you may send. See [sending](#sending). |
 | `07` | Record all IDs. This also ends a filter that was only begun. |
 | `08`, mode (1 byte) | Begin a filter. Mode 0 records only the listed IDs, mode 1 records all except the listed IDs. |
 | `09`, type (1 byte), first ID (4 bytes), last ID (4 bytes) | Add a range to the filter that was begun, up to 32. Type 0 is standard, 1 is extended. Both IDs belong to the range. A single ID is a range with the same ID twice. |
 | `0A`, number of ranges (1 byte) | Use the filter that was begun. The number must be right, so that no range is missing. 0 is only possible in mode 1, and means that everything is recorded. |
-| `10` | Read the settings of [a Votol controller](#commands-for-a-votol-controller) |
-| `11`, kind (1 byte) | Read its live values |
-| `12`, settings (119 bytes), checksum (2 bytes) | Write its settings |
-| `13` | Restart it |
+| `14`, frames | [Send these frames](#sending) |
 
 The answer is the first byte of the command with `80` added, then a result:
 
@@ -162,98 +159,70 @@ The answer is the first byte of the command with `80` added, then a result:
 | 0 | Ok |
 | 1 | Unknown command |
 | 2 | Wrong length |
-| 3 | Wrong value. For settings: the checksum is wrong, all of them are 0, or a frame of them would look like [a command](controller.md). |
-| 4 | Busy, or the bit rate can't change while sending is allowed |
-| 5 | Nothing may be sent. Only version 1 answers this. |
-| 6 | Not allowed yet: write [`06`](#allowing-to-send) first |
-| 7 | The bit rate isn't proven: too few frames without errors just now. Or it isn't 250 kbit/s, the only one that Votol controllers have. |
+| 3 | Wrong value |
+| 4 | Busy. The bit rate can't change while you may send or while frames are still on their way. Frames can't be sent while the bit rate changes, or before the answer to the ones before them. |
+| 6 | Turn on sending first, with [`06 01`](#sending) |
 | 8 | The filter wasn't begun, is full, has another number of ranges, or is an empty list of the only IDs to record. Begin again. |
-| 9 | The controller didn't answer. After a write, it isn't known whether it stored the settings: read them. After a restart, it isn't known whether it did that. |
-| 10 | The answer of the controller is damaged or incomplete |
-| 11 | The controller refused the settings, and stored nothing |
-| 12 | Read the settings first, in this connection. Or the calibration in them can't be right. |
-| 13 | Another adapter talks to the controller. Only one can do that at a time. After a write, see [below](#commands-for-a-votol-controller). |
-| 14 | The message didn't get onto the bus completely, so the controller did nothing. Or its permission ended before it began. After a write, see [below](#commands-for-a-votol-controller). |
-| 15 | The MTU is too small for the settings |
-| 16 | Too many errors on the bus (bus-off). Nothing is sent anymore until the connection ends. |
+| 14 | Not all of the frames got onto the bus. See [sending](#sending). |
+| 16 | The same, or none of them, because of too many errors on the bus (bus-off) |
 | 17 | Another program uses the adapter, over USB or Bluetooth. See [both together](#bluetooth-and-usb-together). |
 
-A command that isn't ok changes nothing, with two exceptions: after result 9, the
-controller may have done it, and result 8 throws away the filter that was begun. The one
+Versions before 3 also had the commands `10` to `13` and the results 5, 7, 9 to 13 and 15, for one
+kind of device. They won't be used for something else.
+
+A command that isn't ok changes nothing, with two exceptions: results 14 and 16 can come after
+some of the frames were sent, and result 8 throws away the filter that was begun. The one
 in use stays. A filter that was begun is also gone after disconnecting; the one in use
 stays until the next start.
 
 The answer to a successful version command continues with the firmware version (3 bytes),
 the version of the status format (1), the version of the frame format (1), how many
 frames fit in the memory (2), how many ranges fit in the filter (1) and the features (4):
-`81 00 02 02 00 01 C3 00 10 20 0F 00 00 00` is version 2.2.0, status format 1, frame format
-`C3`, 4096 frames, 32 ranges and the features 0 to 3.
+`81 00 03 00 00 01 C3 00 10 20 17 00 00 00` is version 3.0.0, status format 1, frame format
+`C3`, 4096 frames, 32 ranges and the features 0, 1, 2 and 4.
 
-### Allowing to send
+### Sending
 
-After a start and after each connection, the adapter only listens. To send, write one of
-these first:
+Any frame, to any device. This works the same over Bluetooth and USB.
 
-- `06 02 00` for reading: the settings and live values. It stays allowed until this
-  connection ends.
-- `06 01 3C` for writing and restarting too, for 60 seconds. Reading stays allowed after that.
+1. Write `06 01`. From then on, the adapter takes part in the bus: it also confirms the frames
+   of others. **The bit rate must be right, or this disturbs the bus.** Nothing checks it, as
+   with other CAN adapters. To find out, listen first: the status counts
+   the received frames and the bus errors.
+2. Write `14` and the frames. They are sent in this order, and nothing of yours comes between them.
+3. Wait for the answer. It comes when all of them are on the bus: `94`, a result, and how many
+   were sent (1 byte). When nothing was sent because of the command itself, the answer has no
+   number. Other commands work in between.
 
-The first one after connecting needs a bus that the adapter hears just now. Otherwise the
-answer is result 7, for example while the vehicle is off. Asking again every second is fine.
-**After too many errors on the bus** (bus-off), the answer to all of this is result 16 until
-the connection ends. Tell the user to check the plugs.
+Each frame:
 
-Write `06 02 00` again as soon as you are done with writing. It ends only that. Byte 43 of
-[the status](#status) says whether writing is still allowed.
+| Size | |
+| --- | --- |
+| 1 | Pause in milliseconds: at least this long after the frame before it was sent. 0 is as fast as possible. |
+| 1 | Bits: `80` extended ID, `40` remote frame, and the length code in the lowest 4. The others must be 0. |
+| 2 or 4 | ID, 4 bytes when it is extended |
+| 0 to 8 | Data. A length code above 8 also means 8 bytes. A remote frame has none. |
 
-A write or a restart must begin in this time. The end of the time and `06 02 00` don't stop
-one that has begun. `06 00 00`, a lost connection, bus-off, and holding the button for
-3 seconds do. All of these also end the permission to read. A write
-that was stopped stores nothing.
+After the pause, it is the same as in [a packet with frames](#frames). For example,
+`14 00 02 23 01 AA BB` sends the standard ID `123` with the data `AA BB`.
 
-While something is allowed, the adapter takes part in the bus: it also confirms the
-frames of others. Changing the bit rate then gives result 4.
+One command has up to 20 frames and 244 bytes. That is 20 standard frames with 8 bytes, or 17
+extended ones. Write it at once. With an MTU below 247, that is a long write, which most systems do by
+themselves.
 
-### Commands for a Votol controller
-
-These are for controllers that talk like the one in the Sondors Metacycle, at 250 kbit/s.
-[The controller's messages](controller.md) has what is on the bus. **Their answer only
-comes when the controller answered,** after at most 5 seconds. Until then, another one of
-them gets result 4. All other commands work in between. When no answer comes at all, take it
-as result 9.
-
-- **`10`, settings:** the answer is `90 00` and the 119 bytes
-  [as the controller sends them](controller.md#the-settings). It needs an MTU of at least
-  124.
-- **`11`, live values:** kind `00` begins with the voltage and current of the battery, `08`
-  with the current of the motor's axes, `10` with their voltage. The answer is `91 00` and
-  [17 bytes](controller.md#live-values). The controller also needs its own calibration in
-  this request. The adapter takes it from the settings that it read, so read those first,
-  and again after a write with result 9.
-- **`12`, write:** the settings in the same order, then their CRC-16/XMODEM with the low
-  byte first. It has to be one write, so it also needs an MTU of at least 125. The adapter
-  only begins when it has everything, and the controller ignores a write that isn't
-  complete. **Only write while the vehicle stands still: it turns the drive off.** `92 00`
-  means that the controller accepted the settings. It stores them after that, and only
-  uses some of them after a restart. Until then, reading gives back what was written,
-  stored or not. So only reading after a restart shows what was stored. **This is also
-  true for a write that failed (results 9, 11, 13 and 14):** it stores nothing or everything,
-  but until a restart, reading can give a mix of old and new settings. Don't use that for
-  another write.
-- **`13`, restart:** the drive is off for about 4 seconds. `93 00` comes before that. Until
-  the controller is back, reading gives result 9 or 14. When the motor turns, the controller
-  does nothing and doesn't answer, so that is result 9, too.
-
-In the first 3.5 seconds after a write, `12` and `13` give result 4, because the controller
-may still be storing. The same is true after another adapter talked to it.
-
-There are no commands for remote control, for storing a calibration, or for a firmware
-update, and none that sends a frame of your choice.
-
-**The adapter doesn't check whether settings make sense.** A Votol controller takes almost
-any value, and a wrong one can damage it, or keep it from working. In the settings, brand 15
-and the port function that selects another CAN channel are special: they can lock the
-settings, or make the controller unreachable for this adapter.
+- **What the adapter took, it sends**, also when the connection ends before that, or after
+  `06 00`. So a message of several frames isn't cut in the middle.
+- **When a frame can't be sent for 0.2 seconds,** the adapter stops, and nothing of the rest is sent later.
+  The answer is result 14, or 16 after a bus-off. That happens when nobody on the bus
+  confirms the frame, such as when everything else is turned off. The number says how many frames
+  surely were sent. The one after them can have been sent, too.
+- After a bus-off, the adapter doesn't send for a second, and frames get result 16. After that,
+  sending works again. Don't just go on: something is wrong with the bit rate or the
+  wires.
+- **To get answers from a device,** start the frames with `03 00` before you send. Your own frames come back with
+  bit `20`, in the right place between the others. A [filter](#which-ids-a-filter-records)
+  with only the IDs that you need keeps the connection fast. Your own frames always pass it.
+- Sending is off again after `06 00`, when the connection ends, and for each new one.
 
 ### Features
 
@@ -266,7 +235,8 @@ number with a bit for each:
 | 0 | `01` | can find the bit rate: command `02` with 0 |
 | 1 | `02` | can send the frames in its memory: command `03` with history 1 |
 | 2 | `04` | has firmware that can send on the CAN bus. Version 1 never has this. Whether sending is allowed now is in the status. |
-| 3 | `08` | has the commands `10` to `13` for a Votol controller |
+| 3 | `08` | had commands for one kind of device. Only version 2 has this. |
+| 4 | `10` | sends any frames: command `14`, and command `06` with 2 bytes |
 
 Without feature 0, the answer to `02 00 00` is result 3, and without feature 1 the answer to
 `03 01` is. Nothing changes then: the bit rate stays, and the frames don't start.
@@ -308,7 +278,7 @@ the end. Notifications need an MTU of at least 47, but it can always be read.
 | Offset | Size | |
 | --- | --- | --- |
 | 0 | 1 | Format, 1 |
-| 1 | 1 | Bits: `01` frames are started, `02` something may be sent, at least for reading, `04` the MTU is too small for frames, `08` finding the bit rate, `10` the hardware confirmed listen-only mode when the bus was opened, `20` an ID filter is on, `40` it records all except the listed IDs, `80` [another program](#bluetooth-and-usb-together) uses the adapter |
+| 1 | 1 | Bits: `01` frames are started, `02` you may send, `04` the MTU is too small for frames, `08` finding the bit rate, `10` the hardware confirmed listen-only mode when the bus was opened, `20` an ID filter is on, `40` it records all except the listed IDs, `80` [another program](#bluetooth-and-usb-together) uses the adapter |
 | 2 | 1 | Bus: 0 closed, 1 running, 2 bus-off |
 | 3 | 1 | Mode: 0 listen-only, 1 normal |
 | 4 | 2 | Bit rate in kbit/s |
@@ -323,7 +293,7 @@ the end. Notifications need an MTU of at least 47, but it can always be read.
 | 30 | 8 | Microseconds since the start |
 | 38 | 1 | Ranges in the ID filter, up to 32. 0 when everything is recorded |
 | 39 | 4 | Frames that the ID filter left out |
-| 43 | 1 | For how many seconds settings may still be written. 0 when they may not. Version 1 doesn't have this byte. |
+| 43 | 1 | 0. Version 2 had a time here, and version 1 doesn't have this byte. |
 
 ## Frames
 

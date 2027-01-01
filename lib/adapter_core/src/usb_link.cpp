@@ -2,19 +2,19 @@
 
 #include <cstring>
 
-#include "settings_block.h"
+#include "crc16.h"
 #include "version.h"
 
 namespace {
 
 constexpr char kStart = '!';
 constexpr size_t kChecksumSize = 2;
-// Room that frames must leave for answers, the longest of which has the settings
+// Room that frames must leave for answers, the longest of which has the version
 constexpr size_t kReserved = 512;
 // What a line has besides the content: see send()
 constexpr size_t kLineExtra = 3 + 2 * kChecksumSize + 1;
-static_assert(kReserved >= 2 * (kAnswerStart + kSettingsSize) + kLineExtra,
-              "An answer with settings must fit");
+static_assert(kReserved >= 2 * kVersionAnswerSize + kLineExtra,
+              "Every answer must fit");
 
 // From a client
 constexpr char kHello = 'H';

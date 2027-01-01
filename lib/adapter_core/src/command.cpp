@@ -1,15 +1,58 @@
 #include "command.h"
 
-#include <cstring>
+#include <algorithm>
 
 #include "bitrate.h"
-#include "transmit_gate.h"
 
 namespace {
 
 uint32_t readU32(const uint8_t *data) {
     return data[0] | (data[1] << 8) | (data[2] << 16) |
            (static_cast<uint32_t>(data[3]) << 24);
+}
+
+// Each is its pause, then the flags, the ID and the data as in the packets with frames.
+CommandResult parseFrames(const uint8_t *data, size_t length, Command &command) {
+    if (length == 0 || length >= kMaxCommandSize) {
+        return CommandResult::BadLength;
+    }
+
+    while (length > 0) {
+        if (command.count == kMaxFramesToSend || length < 2) {
+            return CommandResult::BadLength;
+        }
+
+        FrameToSend &next = command.frames[command.count++];
+        CanFrame &frame = next.frame;
+        const uint8_t flags = data[1];
+        next.pauseMs = data[0];
+        frame.extended = (flags & 0x80) != 0;
+        frame.remote = (flags & 0x40) != 0;
+        frame.dlc = flags & 0x0f;
+
+        if ((flags & 0x30) != 0) {
+            return CommandResult::BadValue;
+        }
+
+        const size_t idSize = frame.extended ? 4 : 2;
+        const size_t size = 2 + idSize + frame.dataLength();
+
+        if (length < size) {
+            return CommandResult::BadLength;
+        }
+
+        frame.id = frame.extended ? readU32(data + 2) : data[2] | (data[3] << 8);
+
+        if (frame.id > (frame.extended ? kLargestExtendedId : kLargestStandardId)) {
+            return CommandResult::BadValue;
+        }
+
+        std::copy_n(data + 2 + idSize, frame.dataLength(), frame.data);
+        data += size;
+        length -= size;
+    }
+
+    return CommandResult::Ok;
 }
 
 }  // namespace
@@ -29,26 +72,29 @@ CommandResult parseCommand(const uint8_t *data, size_t length,
         case CommandKind::Stop:
         case CommandKind::Clear:
         case CommandKind::RecordAll:
-        case CommandKind::ReadSettings:
-        case CommandKind::Restart:
             expected = 1;
             break;
         case CommandKind::Start:
         case CommandKind::FilterBegin:
         case CommandKind::FilterUse:
-        case CommandKind::ReadLive:
+        case CommandKind::SetMode:
             expected = 2;
             break;
         case CommandKind::SetBitrate:
-        case CommandKind::SetMode:
             expected = 3;
             break;
         case CommandKind::FilterAdd:
             expected = 10;
             break;
-        case CommandKind::WriteSettings:
-            expected = kMaxCommandSize;
-            break;
+        case CommandKind::Send: {
+            const CommandResult result = parseFrames(data + 1, length - 1, parsed);
+
+            if (result == CommandResult::Ok) {
+                command = parsed;
+            }
+
+            return result;
+        }
         default:
             return CommandResult::UnknownCommand;
     }
@@ -70,16 +116,11 @@ CommandResult parseCommand(const uint8_t *data, size_t length,
 
         parsed.history = data[1] == 1;
     } else if (parsed.kind == CommandKind::SetMode) {
-        const bool write = data[1] == static_cast<uint8_t>(Permission::Write);
-        const uint8_t longest = write ? TransmitGate::kMaxSeconds : 0;
-        const uint8_t shortest = write ? 1 : 0;
-
-        if (data[1] > 2 || data[2] < shortest || data[2] > longest) {
+        if (data[1] > 1) {
             return CommandResult::BadValue;
         }
 
-        parsed.permission = static_cast<Permission>(data[1]);
-        parsed.seconds = data[2];
+        parsed.maySend = data[1] == 1;
     } else if (parsed.kind == CommandKind::FilterBegin) {
         if (data[1] > 1) {
             return CommandResult::BadValue;
@@ -96,23 +137,6 @@ CommandResult parseCommand(const uint8_t *data, size_t length,
         }
     } else if (parsed.kind == CommandKind::FilterUse) {
         parsed.count = data[1];
-    } else if (parsed.kind == CommandKind::ReadLive) {
-        // The battery, or the current or the voltage of the motor's axes. Other bits
-        // would be for remote control.
-        if (data[1] != 0x00 && data[1] != 0x08 && data[1] != 0x10) {
-            return CommandResult::BadValue;
-        }
-
-        parsed.liveKind = data[1];
-    } else if (parsed.kind == CommandKind::WriteSettings) {
-        const uint8_t *settings = data + 1;
-        const uint8_t *crc = settings + kSettingsSize;
-
-        if (crc16(settings, kSettingsSize) != (crc[0] | (crc[1] << 8))) {
-            return CommandResult::BadValue;
-        }
-
-        memcpy(parsed.settings, settings, kSettingsSize);
     }
 
     command = parsed;

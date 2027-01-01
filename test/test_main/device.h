@@ -1,7 +1,7 @@
 #pragma once
 
 // The whole firmware on a computer: src/main.cpp with the CAN code, an imitated CAN bus
-// with the controller of a Metacycle, and a phone in place of the Bluetooth library.
+// with another device, and a phone in place of the Bluetooth library.
 
 #include <deque>
 #include <string>
@@ -11,7 +11,6 @@
 #include "../../src/can_bus.cpp"
 #undef now
 #include "../../src/main.cpp"
-#include "../recorded.h"
 
 // What is in place of Bluetooth
 struct FakePhone {
@@ -137,64 +136,14 @@ void delay(uint32_t ms) {
     }
 }
 
-// The controller. It keeps what is written, and begins with what was recorded.
-struct FakeController {
-    uint8_t block[kBlockSize];
-    uint8_t incoming[kBlockSize];
-    size_t received = 0;
-    int writes = 0;
-    int restarts = 0;
-    int reads = 0;
-
-    FakeController() { memcpy(block, kRecordedRead, kBlockSize); }
-
-    static void send(const uint8_t *data) {
-        twai_message_t message = {false, false, false, 0x3fe, 8, {}};
-        memcpy(message.data, data, 8);
-        hardware.waiting.push_back(message);
-    }
-
-    void hear(const uint8_t *data) {
-        if (received > 0 || data[0] == 0x07) {
-            memcpy(incoming + received, data, 8);
-            received += 8;
-
-            if (received == kBlockSize) {
-                received = 0;
-                writes += 1;
-                // Everything but the calibration
-                memcpy(block + kBlockStart, incoming + kBlockStart, kCalibrationAt);
-                const uint16_t sum = crc16(block + kBlockStart, kSettingsSize);
-                block[kBlockStart + kSettingsSize] = sum & 0xff;
-                block[kBlockStart + kSettingsSize + 1] = sum >> 8;
-                send(kRecordedWriteAnswer);
-            }
-
-            return;
-        }
-
-        if (data[0] == 0x0a) {
-            reads += 1;
-
-            for (size_t i = 0; i < kBlockSize; i += 8) {
-                send(block + i);
-            }
-        } else if (data[0] == 0x00) {
-            for (const auto &frame : kRecordedLiveAnswer) {
-                send(frame);
-            }
-        } else if (data[0] == 0x02) {
-            restarts += 1;
-            send(kRecordedRestartAnswer);
-        }
-    }
-};
-
-inline FakeController controller;
-
+// Another device on the bus. It answers a frame with the ID 123 with two frames of its own.
 inline void startDevice() {
     hardware.onSent = [](const twai_message_t &message) {
-        controller.hear(message.data);
+        if (message.identifier == 0x123) {
+            twai_message_t answer = {false, false, false, 0x456, 1, {message.data[0]}};
+            hardware.waiting.push_back(answer);
+            hardware.waiting.push_back(answer);
+        }
     };
     setup();
 }

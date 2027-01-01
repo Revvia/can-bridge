@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <string>
 
+#include "crc16.h"
 #include "device.h"
 
 // What a program on the other end of the USB cable does. Everything runs in one
@@ -120,20 +121,15 @@ void keepAlive(uint32_t ms) {
     }
 }
 
-void allow(const Bytes &permission) {
-    keepAlive(4000);  // The bit rate has to be proven.
-    Bytes answer = {0x86, 0};
-    expectAnswer(answer, ask(permission));
-}
+void allowSending() { expectAnswer({0x86, 0}, ask({0x06, 1})); }
 
-Bytes settingsOf(const uint8_t *block) {
-    return Bytes(block + kBlockStart, block + kBlockStart + kSettingsSize);
-}
+// One frame with the ID 123
+const Bytes kSend = {0x14, 0, 1, 0x23, 1, 0x77};
 
 // Only the CAN hardware itself decides whether something can be sent.
 void expectSilent() {
     run(20);
-    TEST_ASSERT_FALSE(gate.mayRead());
+    TEST_ASSERT_FALSE(clientMaySend);
     TEST_ASSERT_TRUE(can.stats().silent);
     TEST_ASSERT_FALSE(can.stats().normalMode);
 }
@@ -163,7 +159,6 @@ void setUp() {
     hardware.confirms = true;
     hardware.sendUs = 0;
     hardware.busKbit = 250;
-    controller = FakeController();
     run(100);
     can.setFilter(IdFilter());
     can.setBitrate(250);
@@ -206,7 +201,7 @@ void a_command_right_after_hello() {
 
 void nothing_goes_on_with_the_next_client() {
     greet();
-    allow({0x06, 2, 0});
+    allowSending();
     ask({0x03, 0});
     ask(kFilter[0]);
     TEST_ASSERT_TRUE(can.stats().normalMode);
@@ -215,16 +210,16 @@ void nothing_goes_on_with_the_next_client() {
     TEST_ASSERT_FALSE(stream.active());
     greet();
     expectAnswer({0x89, 8}, ask(kFilter[1]));
-    expectAnswer({0x90, 6}, ask({0x10}));
+    expectAnswer({0x94, 6}, ask(kSend));
     // Also without a goodbye
-    allow({0x06, 2, 0});
+    allowSending();
     greet();
-    expectAnswer({0x90, 6}, ask({0x10}));
+    expectAnswer({0x94, 6}, ask(kSend));
 }
 
 void ends_when_the_program_is_gone() {
     greet();
-    allow({0x06, 2, 0});
+    allowSending();
     ask({0x03, 0});
     run(5100);
     TEST_ASSERT_EQUAL_UINT32(0, client);
@@ -232,7 +227,7 @@ void ends_when_the_program_is_gone() {
     TEST_ASSERT_FALSE(stream.active());
     hardware.sent.clear();
     output();
-    type(line('C', {0x10}));
+    type(line('C', kSend));
     run(200);
     TEST_ASSERT_EQUAL(1, linesOf('X', output()).size());
     TEST_ASSERT_EQUAL(0, hardware.sent.size());
@@ -240,7 +235,7 @@ void ends_when_the_program_is_gone() {
 
 void the_button_ends_it() {
     greet();
-    allow({0x06, 2, 0});
+    allowSending();
     buttonPressed = true;
     keepAlive(4000);
     buttonPressed = false;
@@ -290,35 +285,66 @@ void records() {
     TEST_ASSERT_EQUAL(0, linesOf('F', output()).size());
 }
 
-void reads_and_writes_settings() {
+void sends_frames_for_a_client() {
     greet();
-    allow({0x06, 2, 0});
-    auto answers = ask({0x10}, 500);
-    Bytes settings = settingsOf(controller.block);
-    Bytes expected = {0x90, 0};
-    expected.insert(expected.end(), settings.begin(), settings.end());
-    expectAnswer(expected, answers);
+    expectAnswer({0x94, 6}, ask(kSend));
+    TEST_ASSERT_EQUAL(0, hardware.sent.size());
+    allowSending();
+    run(20);
+    TEST_ASSERT_TRUE(can.stats().normalMode);
+    // No other bit rate while it may send
+    expectAnswer({0x82, 4}, ask({0x02, 0xf4, 1}));
+    hardware.traffic = false;
+    ask({0x03, 0});
+    type(line('C', kSend));
+    run(100);
+    const std::string text = output();
+    expectAnswer({0x94, 0, 1}, linesOf('A', text));
+    TEST_ASSERT_EQUAL(1, hardware.sent.size());
+    TEST_ASSERT_EQUAL_HEX32(0x123, hardware.sent[0].identifier);
+    // It sees its own frame, and then what the other device says to it.
+    const auto packets = linesOf('F', text);
+    TEST_ASSERT_EQUAL(1, packets.size());
+    TEST_ASSERT_EQUAL_UINT8(3, packets[0][1]);
+    const Bytes frames(packets[0].begin() + 23, packets[0].end());
+    TEST_ASSERT_EQUAL_HEX8(0x21, frames[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x23, frames[3]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, frames[6 + 2]);
+    TEST_ASSERT_EQUAL_HEX8(0x56, frames[6 + 3]);
 
-    settings[20] ^= 1;
-    Bytes command = {0x12};
-    command.insert(command.end(), settings.begin(), settings.end());
-    const uint16_t sum = crc16(settings.data(), settings.size());
-    command.push_back(sum & 0xff);
-    command.push_back(sum >> 8);
-    // Only reading is allowed.
-    expectAnswer({0x92, 6}, ask(command, 500));
-    TEST_ASSERT_EQUAL(0, controller.writes);
+    // Every other command still works before the answer.
+    type(line('C', {0x14, 0, 0, 1, 0, 100, 0, 2, 0}) + line('C', {0x04}) + line('C', kSend));
+    run(200);
+    const auto answers = linesOf('A', output());
+    TEST_ASSERT_EQUAL(3, answers.size());
+    TEST_ASSERT_EQUAL_HEX8(0x84, answers[0][0]);
+    TEST_ASSERT_TRUE((answers[1] == Bytes{0x94, 4}));
+    TEST_ASSERT_TRUE((answers[2] == Bytes{0x94, 0, 2}));
+    expectAnswer({0x86, 0}, ask({0x06, 0}));
+    expectSilent();
+    expectAnswer({0x82, 0}, ask({0x02, 0xfa, 0}));
+}
 
-    allow({0x06, 1, 30});
-    ask({0x10}, 500);
-    expectAnswer({0x92, 0}, ask(command, 500));
-    TEST_ASSERT_EQUAL(1, controller.writes);
-    TEST_ASSERT_EQUAL_HEX8(settings[20], controller.block[kBlockStart + 20]);
-
-    // The controller is busy for a moment after a write.
-    keepAlive(4000);
-    expectAnswer({0x93, 0}, ask({0x13}, 500));
-    TEST_ASSERT_EQUAL(1, controller.restarts);
+// The next client must not take it for the answer to its own frames.
+void frames_outlive_their_client_but_their_answer_does_not() {
+    phone.client = 7;
+    expectPhoneAnswer({0x06, 1}, {0x86, 0});
+    ClientLink::RawCommand raw = {7, 13, {0x14, 0, 0, 1, 0, 100, 0, 2, 0, 100, 0, 3, 0}};
+    phone.commands.push_back(raw);
+    run(20);
+    TEST_ASSERT_EQUAL(1, hardware.sent.size());
+    phone.client = 0;
+    phone.answers.clear();
+    run(10);
+    phone.client = 8;
+    expectPhoneAnswer({0x06, 1}, {0x86, 0});
+    expectPhoneAnswer({0x14, 0, 0, 4, 0}, {0x94, 4});
+    phone.answers.clear();
+    run(300);
+    TEST_ASSERT_EQUAL(0, phone.answers.size());
+    TEST_ASSERT_EQUAL(3, hardware.sent.size());
+    expectPhoneAnswer({0x14, 0, 0, 4, 0}, {0x94, 0, 1});
+    expectPhoneAnswer({0x06, 0}, {0x86, 0});
 }
 
 // While nobody reads, answers and frames wait or are lost, but nothing is cut.
@@ -347,7 +373,7 @@ void slcan_listens() {
     TEST_ASSERT_EQUAL_STRING("\r", output().c_str());
     type("V\rN\rS5\rO\r");
     run(10);
-    TEST_ASSERT_EQUAL_STRING("V1022\rNRCB1\r\r\r", output().substr(0, 14).c_str());
+    TEST_ASSERT_EQUAL_STRING("V1030\rNRCB1\r\r\r", output().substr(0, 14).c_str());
     run(1000);
     const std::string frames = output();
     TEST_ASSERT_GREATER_THAN(100, count(frames, 't'));
@@ -822,18 +848,6 @@ void slcan_next_to_bluetooth() {
     TEST_ASSERT_EQUAL_UINT16(250, can.stats().bitrateKbit);
 }
 
-// Somebody else chose the bit rate, so it isn't proven for the controller.
-void slcan_proves_no_bit_rate() {
-    hardware.busKbit = 500;
-    type("O\r");
-    run(1000);
-    TEST_ASSERT_TRUE(can.stats().normalMode);
-    type("C\r\r" + line('H', {1, 2, 3, 4}) + line('C', {0x06, 2, 0}));
-    run(20);
-    expectAnswer({0x86, 7}, linesOf('A', output()));
-    expectSilent();
-}
-
 void slcan_ignores_an_old_filter() {
     greet();
 
@@ -926,7 +940,8 @@ int main() {
     RUN_TEST(the_button_ends_it);
     RUN_TEST(a_flood_does_not_hold_it_up);
     RUN_TEST(records);
-    RUN_TEST(reads_and_writes_settings);
+    RUN_TEST(sends_frames_for_a_client);
+    RUN_TEST(frames_outlive_their_client_but_their_answer_does_not);
     RUN_TEST(a_program_that_does_not_read);
     RUN_TEST(slcan_listens);
     RUN_TEST(slcan_can_be_silent);
@@ -946,7 +961,6 @@ int main() {
     RUN_TEST(slcan_frames_leave_room_for_answers);
     RUN_TEST(slcan_notices_that_nobody_reads);
     RUN_TEST(slcan_next_to_bluetooth);
-    RUN_TEST(slcan_proves_no_bit_rate);
     RUN_TEST(slcan_ignores_an_old_filter);
     RUN_TEST(nobody_has_the_port);
     RUN_TEST(tells_the_number_of_the_connection);

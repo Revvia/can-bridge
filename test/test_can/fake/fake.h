@@ -62,7 +62,6 @@ struct FakeHardware {
     // Already in the driver's queue. They come first.
     std::deque<twai_message_t> waiting;
     std::vector<twai_message_t> sent;
-    uint32_t alerts = 0;
     bool refusesFrames = false;
     bool started = false;
     // Whether another device confirms what this one sends
@@ -76,7 +75,6 @@ struct FakeHardware {
 
     void sendOne(const twai_message_t &message) {
         sent.push_back(message);
-        alerts |= 2;  // TWAI_ALERT_TX_SUCCESS
 
         if (onSent != nullptr) {
             onSent(message);
@@ -91,7 +89,7 @@ struct FakeHardware {
             toSend.pop_front();
         }
     }
-    // What the controller on the bus does with a frame that was sent
+    // What another device on the bus does with a frame that was sent
     void (*onSent)(const twai_message_t &) = nullptr;
 };
 
@@ -165,6 +163,15 @@ inline int xQueueSend(QueueHandle_t queue, const void *item, TickType_t) {
 
     const auto *bytes = static_cast<const uint8_t *>(item);
     queue->items.emplace_back(bytes, bytes + queue->itemSize);
+
+    return pdTRUE;
+}
+inline int xQueuePeek(QueueHandle_t queue, void *item, TickType_t) {
+    if (queue->items.empty()) {
+        return 0;
+    }
+
+    memcpy(item, queue->items.front().data(), queue->itemSize);
 
     return pdTRUE;
 }
@@ -264,7 +271,6 @@ struct twai_general_config_t {
     uint32_t alerts_enabled;
 };
 #define TWAI_GENERAL_CONFIG_DEFAULT(tx, rx, mode) {tx, rx, mode, 0, 0, 0}
-constexpr uint32_t TWAI_ALERT_TX_SUCCESS = 2;
 enum { TWAI_STATE_STOPPED, TWAI_STATE_RUNNING, TWAI_STATE_BUS_OFF };
 struct twai_status_info_t {
     int state;
@@ -386,12 +392,6 @@ inline esp_err_t twai_transmit(const twai_message_t *message, TickType_t) {
         hardware.sent.push_back(*message);
         hardware.unconfirmed += 1;
     }
-
-    return ESP_OK;
-}
-inline esp_err_t twai_read_alerts(uint32_t *alerts, TickType_t) {
-    *alerts = hardware.alerts;
-    hardware.alerts = 0;
 
     return ESP_OK;
 }

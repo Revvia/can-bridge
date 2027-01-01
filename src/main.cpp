@@ -13,7 +13,6 @@
 #include "can_bus.h"
 #include "client_link.h"
 #include "command.h"
-#include "controller_talk.h"
 #include "frame_ring.h"
 #include "frame_stream.h"
 #include "id_filter.h"
@@ -22,7 +21,6 @@
 #include "loss_report.h"
 #include "slcan.h"
 #include "status.h"
-#include "transmit_gate.h"
 #include "usb_link.h"
 #include "usb_serial.h"
 #include "version.h"
@@ -49,13 +47,12 @@ constexpr uint64_t kLastInputUs = 50000;
 
 using Press = Button::Press;
 
-constexpr Version kVersion = {{2, 2, 0}, kRingCapacity, kFeatures};
+constexpr Version kVersion = {{3, 0, 0}, kRingCapacity, kFeatures};
 
 CanFrame storage[kRingCapacity];
 FrameRing ring(storage, kRingCapacity);
 CanBus can(ring);
 FrameStream stream(ring);
-TransmitGate gate;
 BleLink ble;
 UsbSerial serial;
 
@@ -76,6 +73,10 @@ ClientLink *const links[] = {&ble, &usb};
 // that waits.
 ClientLink *active = nullptr;
 uint32_t client = 0;
+// Whether that client turned sending on
+bool clientMaySend = false;
+// The client that the last frames are from
+uint32_t sender = 0;
 
 // Another program on USB. When it only listens, it changes nothing for the client. When it
 // may send, it uses the adapter like a client.
@@ -117,64 +118,15 @@ FilterDraft filterDraft;
 
 uint64_t now() { return static_cast<uint64_t>(esp_timer_get_time()); }
 
-void applyGate() { can.allow(gate.mayRead(), gate.writeUntilUs()); }
+void applySending();
 
-void closeGate() {
-    gate.close();
-    applyGate();
-}
-
-CommandResult setPermission(const Command &command) {
-    if (command.permission == Permission::None) {
-        closeGate();
-
-        return CommandResult::Ok;
-    }
-
-    // The controller only knows one bit rate. CanBus checks it again by itself.
-    const CanStats stats = can.stats();
-    const bool rateProven = stats.bitrateKbit == ControllerTalk::kBitrateKbit &&
-                            stats.rateProven;
-    const CommandResult result =
-        command.permission == Permission::Read
-            ? gate.allowReading(client, rateProven)
-            : gate.allowWriting(client, command.seconds, rateProven, now());
-
-    if (result == CommandResult::Ok) {
-        applyGate();
-    }
-
-    return result;
-}
-
-// Ok means that the answer comes later, from sendControllerAnswer().
-CommandResult askController(const Command &command) {
-    const CommandResult allowed = gate.check(command.kind, client, now());
-
-    if (allowed != CommandResult::Ok) {
-        return allowed;
-    }
-
-    if (command.kind == CommandKind::ReadSettings &&
-        active->packetSize() < kAnswerStart + kSettingsSize) {
-        return CommandResult::MtuTooSmall;
-    }
-
-    ControllerRequest request;
-    request.kind = command.kind;
-    request.client = client;
-    request.liveKind = command.liveKind;
-    memcpy(request.settings, command.settings, kSettingsSize);
-
-    return can.ask(request) ? CommandResult::Ok : CommandResult::Busy;
-}
-
+// For Send, Ok means that the answer comes later, from answerSend().
 CommandResult execute(const Command &command) {
     switch (command.kind) {
         case CommandKind::Version:
             return CommandResult::Ok;
         case CommandKind::SetBitrate: {
-            if (gate.mayRead()) {
+            if (clientMaySend) {
                 return CommandResult::Busy;
             }
 
@@ -205,7 +157,10 @@ CommandResult execute(const Command &command) {
             return CommandResult::Ok;
         }
         case CommandKind::SetMode:
-            return setPermission(command);
+            clientMaySend = command.maySend;
+            applySending();
+
+            return CommandResult::Ok;
         case CommandKind::RecordAll:
             filterDraft.cancel();
             can.setFilter(IdFilter());
@@ -229,36 +184,37 @@ CommandResult execute(const Command &command) {
 
             return CommandResult::Ok;
         }
-        case CommandKind::ReadSettings:
-        case CommandKind::ReadLive:
-        case CommandKind::WriteSettings:
-        case CommandKind::Restart:
-            return askController(command);
+        case CommandKind::Send: {
+            const CommandResult result = can.sendAll(command.frames, command.count);
+
+            if (result == CommandResult::Ok) {
+                sender = client;
+            }
+
+            return result;
+        }
     }
 
     return CommandResult::UnknownCommand;
 }
 
-void sendControllerAnswer() {
-    static_assert(kAnswerStart + kLiveSize <= 20,
-                  "Live values must fit into the smallest MTU");
-    static ControllerAnswer answer;
+void answerSend() {
+    static SendResult sent;
     static bool isWaiting = false;
-    isWaiting = can.takeAnswer(answer) || isWaiting;
+    isWaiting = can.takeSendResult(sent) || isWaiting;
 
     // Not for a client that didn't ask
-    if (!isWaiting || active == nullptr || answer.client != active->client()) {
+    if (!isWaiting || active == nullptr || active->client() != sender) {
         isWaiting = false;
         return;
     }
 
-    uint8_t out[kAnswerStart + sizeof(answer.data)];
+    uint8_t out[kAnswerStart + 1];
     ByteWriter writer(out);
-    encodeAnswer(static_cast<uint8_t>(answer.kind), answer.result, kVersion,
-                 writer);
-    memcpy(out + kAnswerStart, answer.data, answer.size);
+    encodeAnswer(static_cast<uint8_t>(CommandKind::Send), sent.result, kVersion, writer);
+    writer.u8(sent.sent);
     // Without a free buffer, the next loop tries again.
-    isWaiting = !active->answer(out, kAnswerStart + answer.size);
+    isWaiting = !active->answer(out, writer.size());
 }
 
 bool isSlcanRead(uint64_t nowUs) {
@@ -272,8 +228,11 @@ bool slcanWantsToSend() {
 
 bool slcanMaySend() { return client == 0 && slcanWantsToSend(); }
 
+void applySending() { can.allowSending(clientMaySend || slcanMaySend()); }
+
 // Whoever came first uses the adapter until the connection ends. Nothing that one client
-// began goes on with the next one. Returns true when somebody came or left.
+// began goes on with the next one. Only the frames that it handed over still go out, because
+// half of them could be worse. Returns true when somebody came or left.
 bool noticeClients() {
     static uint32_t known[std::size(links)] = {};
     static bool wasTaken = false;
@@ -305,8 +264,8 @@ bool noticeClients() {
         active = client != 0 ? links[i] : nullptr;
     }
 
-    closeGate();
-    gate.setClient(client);
+    clientMaySend = false;
+    applySending();
     stream.stop();
     filterDraft.cancel();
 
@@ -333,7 +292,8 @@ bool handleCommand(ClientLink &link) {
 
     // It can have come just now.
     noticeClients();
-    Command command;
+    // Too large for the stack
+    static Command command;
     CommandResult result = parseCommand(raw.data, raw.length, command);
 
     if (raw.client != client) {
@@ -341,7 +301,7 @@ bool handleCommand(ClientLink &link) {
     } else if (result == CommandResult::Ok) {
         result = execute(command);
 
-        if (result == CommandResult::Ok && isForController(command.kind)) {
+        if (result == CommandResult::Ok && command.kind == CommandKind::Send) {
             return true;
         }
     }
@@ -407,7 +367,7 @@ uint8_t slcanFlags(const CanStats &stats) {
 // Call this after every change of slcan.
 void applySlcan() {
     noticeClients();
-    can.allowAnyFrame(slcanMaySend());
+    applySending();
 }
 
 void closeSlcan() {
@@ -652,7 +612,7 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
 
     BusCounts counts;
     counts.received = stats.received;
-    counts.sent = stats.sentChanges;
+    counts.sent = stats.sent;
     counts.problems = stats.busErrors + stats.busOffCount;
     counts.detecting = stats.detecting;
     ledEvents.update(counts, led, nowUs);
@@ -664,7 +624,6 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
     led.setConnected(client != 0 || isSlcanRead(nowUs));
     // Already while the button is held, to show that it was long enough
     led.setPairing(button.heldLong() || ble.pairingOpen());
-    led.setMayWrite(gate.mayWrite(nowUs));
     // It is closed for a moment when the bit rate changes.
     static uint64_t runningUs = 0;
     runningUs = stats.state == BusState::Running ? nowUs : runningUs;
@@ -680,8 +639,7 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
 void publishStatus(const CanStats &stats, uint64_t nowUs) {
     Status status;
     status.streaming = stream.active();
-    status.maySend = gate.mayRead();
-    status.secondsToWrite = gate.secondsToWrite(nowUs);
+    status.maySend = clientMaySend;
     status.detecting = stats.detecting;
     status.silent = stats.silent;
     status.bus = stats.state;
@@ -715,12 +673,10 @@ void handleButton(uint64_t nowUs) {
         case Press::None:
             return;
         case Press::Long:
-            closeGate();
             usb.disconnect();
             ble.openPairing();
             return;
         case Press::VeryLong:
-            closeGate();
             usb.disconnect();
 
             // That can take a while, so nowUs is too old for the LED.
@@ -746,7 +702,6 @@ void setup() {
 
 void loop() {
     static uint64_t statusAtUs = 0;
-    static uint32_t busOffTotal = 0;
     const uint64_t nowUs = now();
 
     ble.update();
@@ -767,16 +722,9 @@ void loop() {
     }
 
     // Also changes when a phone comes or goes, or when the other program closes the port.
-    can.allowAnyFrame(slcanMaySend());
-    sendControllerAnswer();
+    applySending();
+    answerSend();
     const CanStats stats = can.stats();
-
-    // CanBus stopped sending by itself then.
-    if (stats.busOffTotal != busOffTotal) {
-        busOffTotal = stats.busOffTotal;
-        gate.busFailed();
-        applyGate();
-    }
 
     sendFrames();
     printConnection();

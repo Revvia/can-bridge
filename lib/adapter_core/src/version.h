@@ -13,12 +13,13 @@ enum Feature : uint32_t {
     kSendsHistory = 1u << 1,
     // This firmware is able to send. The status says whether it is allowed now.
     kCanSend = 1u << 2,
-    // It has the commands for a Votol controller.
-    kTalksToVotol = 1u << 3,
+    // Bit 3 was for one kind of device in version 2.
+    // It has the command that sends any frame.
+    kSendsFrames = 1u << 4,
 };
 
 constexpr uint32_t kFeatures =
-    kFindsBitrate | kSendsHistory | kCanSend | kTalksToVotol;
+    kFindsBitrate | kSendsHistory | kCanSend | kSendsFrames;
 
 struct Version {
     uint8_t firmware[3] = {};

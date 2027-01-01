@@ -10,10 +10,9 @@
 #include "bitrate.h"
 #include "bitrate_detector.h"
 #include "can_frame.h"
-#include "controller_talk.h"
+#include "command.h"
 #include "frame_ring.h"
 #include "id_filter.h"
-#include "rate_proof.h"
 #include "status.h"
 
 struct CanStats {
@@ -27,21 +26,21 @@ struct CanStats {
     uint8_t txErrors = 0;
     uint8_t rxErrors = 0;
     uint16_t busOffCount = 0;
-    // The same since the start. clear() doesn't change it.
-    uint32_t busOffTotal = 0;
     uint32_t received = 0;
     uint32_t sent = 0;
-    // Of the sent ones, those that write settings or restart the controller
-    uint32_t sentChanges = 0;
     uint32_t busErrors = 0;
     uint32_t lost = 0;
     // Received, but the ID filter didn't want them
     uint32_t leftOut = 0;
     FilterMode filterMode = FilterMode::Everything;
     uint8_t filterSize = 0;
-    // Enough frames without an error just now, or before it was opened for the controller.
-    // Needed for that.
-    bool rateProven = false;
+};
+
+// What happened to the frames of sendAll()
+struct SendResult {
+    CommandResult result = CommandResult::Ok;
+    // How many of them were on the bus
+    uint8_t sent = 0;
 };
 
 // Records the bus from its own task.
@@ -75,27 +74,18 @@ public:
     // bit rate still sees every frame.
     void setFilter(const IdFilter &filter);
 
-    // The bus is only opened for sending while that is allowed, and only when the bit
-    // rate is proven. Changing the bit rate and bus-off also end it. A write or a
-    // restart can wait, and must have begun before writeUntilUs. What has begun may go
-    // on after that, because half of a write is worse. When nothing is allowed,
-    // everything ends, also a waiting request, and also when something is allowed again
-    // right after that.
-    void allow(bool sending, uint64_t writeUntilUs);
-
-    // The only way to send. The caller checks whether the client may do this. Frames
-    // are only made in ControllerTalk, and always have its ID. Returns false when
-    // another request isn't finished. Otherwise there is always an answer later.
-    bool ask(const ControllerRequest &request);
-    bool takeAnswer(ControllerAnswer &answer);
-
-    // For programs that may send whatever they like, as with other CAN adapters. While this
-    // is on, the bus is open normally, at any bit rate and without a proof for it. What
-    // still waits when it is turned off gets a moment to go out.
-    void allowAnyFrame(bool allowed);
+    // As with other CAN adapters, whoever may send chooses the frames and is responsible for
+    // the bit rate. While this is on, the bus is open normally. What still waits when it is
+    // turned off gets a moment to go out.
+    void allowSending(bool allowed);
     // Returns false when that isn't allowed, or when too many frames wait.
     bool send(const CanFrame &frame);
     bool hasRoomToSend();
+    // Sends these in this order. Anything but Ok means that none of them will be sent. After Ok,
+    // takeSendResult() returns true once, and until then, no others are taken. When one of
+    // them can't be sent for kPatienceUs, none of the ones after it is.
+    CommandResult sendAll(const FrameToSend *frames, uint8_t count);
+    bool takeSendResult(SendResult &result);
 
     // What the task does again and again. Public for the tests.
     void step();
@@ -106,27 +96,23 @@ private:
         uint16_t bitrateKbit;
     };
 
-    enum class Mode : uint8_t {
-        Silent,
-        // Only ControllerTalk sends.
-        Controller,
-        // Only send() sends.
-        AnyFrame,
-    };
+    enum class Mode : uint8_t { Silent, Normal };
 
     // In the driver, and before it
     static constexpr uint32_t kDriverQueue = 32;
     static constexpr uint32_t kOutbox = 256;
+    // The longest frame takes 16 ms at 10 kbit/s.
+    static constexpr uint64_t kPatienceUs = 200000;
 
     static void run(void *self);
     bool requestRate(const Request &request);
     Mode wantedMode(uint64_t nowUs);
     bool handleRequests(uint64_t nowUs);
-    void talk(uint64_t nowUs);
-    void transmit(const uint8_t (&data)[8]);
     void sendWaiting();
-    void checkSent();
+    bool mustPause(const FrameToSend &next);
     void countSent();
+    void checkSendAll();
+    void dropWaiting();
     void receive();
     void checkDriver(uint64_t nowUs);
     void countProblems(const twai_status_info_t &info);
@@ -143,31 +129,25 @@ private:
     std::mutex mutex_;
     CanStats stats_;
     bool sendingAllowed_ = false;
-    uint64_t writeUntilUs_ = 0;
-    bool anyFrameAllowed_ = false;
-    // What waits may still go out until then.
-    uint64_t anyFrameUntilUs_ = 0;
-    // A waiting request has to end.
-    bool cancel_ = false;
+    // When it isn't allowed anymore, what waits may still go out until then.
+    uint64_t lastFramesUntilUs_ = 0;
+    // From sendAll() until all of its frames are sent or lost, and then until somebody took
+    // the result
+    bool sendsAll_ = false;
+    bool hasSendResult_ = false;
+    uint8_t toSend_ = 0;
+    SendResult sendResult_;
+    // When one of them was sent, or had to pause
+    uint64_t movedUs_ = 0;
     IdFilter filter_;
-    // Set until the task takes it
-    bool hasRequest_ = false;
-    ControllerRequest request_;
-    // From ask() until takeAnswer()
-    bool asked_ = false;
-    bool hasAnswer_ = false;
-    ControllerAnswer answer_;
 
     // Only used by the task
     BitrateDetector detector_;
-    ControllerTalk talk_;
-    RateProof proof_;
     uint16_t bitrateKbit_ = kDefaultBitrateKbit;
     bool open_ = false;
     Mode mode_ = Mode::Silent;
-    bool sending_ = false;
-    CanFrame sendingFrame_;
-    // Given to the driver in AnyFrame, the oldest first
+    uint64_t lastSentUs_ = 0;
+    // Given to the driver, the oldest first
     CanFrame inDriver_[kDriverQueue];
     uint32_t firstInDriver_ = 0;
     uint32_t countInDriver_ = 0;

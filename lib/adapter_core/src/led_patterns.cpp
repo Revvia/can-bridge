@@ -10,7 +10,6 @@ constexpr Color kRed = {kFull, 0, 0};
 constexpr Color kOrange = {kFull, kFull / 3, 0};
 constexpr Color kCyan = {0, kFull * 2 / 3, kFull * 2 / 3};
 constexpr Color kWhite = {kFull * 2 / 3, kFull * 2 / 3, kFull * 2 / 3};
-constexpr Color kPurple = {kFull * 2 / 3, 0, kFull};
 
 // A number of short blinks and then a pause. All in milliseconds.
 bool blinks(uint32_t nowMs, uint32_t count, uint32_t periodMs) {
@@ -35,25 +34,9 @@ Color waiting(uint32_t nowMs, bool receiving) {
 
 }  // namespace
 
-void LedPatterns::sent(uint64_t nowUs) {
-    // Begins a new flash only after the last one and its gap.
-    if (nowUs >= sentUntilUs_ + kSentGapUs) {
-        sentUntilUs_ = nowUs + kSentUs;
-    }
-}
-
 Color LedPatterns::at(uint64_t nowUs) const {
     // 3000 is a multiple of every period here, so nothing jumps.
     const auto nowMs = static_cast<uint32_t>(nowUs / 1000 % 3000);
-
-    if (nowUs < sentUntilUs_) {
-        return kOrange;
-    }
-
-    // Dark between two flashes, so that they can be told apart
-    if (sentUntilUs_ > 0 && nowUs < sentUntilUs_ + kSentGapUs) {
-        return kOff;
-    }
 
     // Answers to the button come before everything that only reports.
     if (nowUs < deletedUntilUs_) {
@@ -76,11 +59,11 @@ Color LedPatterns::at(uint64_t nowUs) const {
         return blinks(nowMs, 3, 1500) ? kRed : kOff;
     }
 
-    if (mayWrite_) {
-        return blinks(nowMs, 2, 1000) ? kPurple : kOff;
-    }
-
     const bool receiving = nowUs < receivingUntilUs_;
+
+    if (nowUs < sendingUntilUs_) {
+        return nowMs % 250 < 125 ? kOrange : receiving ? kGreen : kOff;
+    }
 
     if (!connected_) {
         return waiting(nowMs, receiving);

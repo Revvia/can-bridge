@@ -9,9 +9,7 @@
 #include "id_filter.h"
 #include "loss_report.h"
 #include "pairing.h"
-#include "rate_proof.h"
 #include "status.h"
-#include "transmit_gate.h"
 #include "version.h"
 
 namespace {
@@ -26,26 +24,6 @@ void expectCommand(CommandResult expected, std::vector<uint8_t> bytes) {
                       static_cast<int>(
                           parseCommand(bytes.data(), bytes.size(), command)));
 }
-
-std::vector<uint8_t> writeCommand() {
-    std::vector<uint8_t> bytes = {0x12};
-
-    for (size_t i = 0; i < kSettingsSize; i++) {
-        bytes.push_back(static_cast<uint8_t>(i * 3 + 1));
-    }
-
-    const uint16_t crc = crc16(bytes.data() + 1, kSettingsSize);
-    bytes.push_back(static_cast<uint8_t>(crc));
-    bytes.push_back(static_cast<uint8_t>(crc >> 8));
-
-    return bytes;
-}
-
-void expectAllowed(CommandResult expected, CommandResult actual) {
-    TEST_ASSERT_EQUAL(static_cast<int>(expected), static_cast<int>(actual));
-}
-
-constexpr uint32_t kClient = 7;
 
 const Pairing::Peer kPeer = {1, {1, 2, 3, 4, 5, 6}};
 
@@ -72,13 +50,6 @@ CanFrame frameWithId(uint32_t id, bool extended) {
     return frame;
 }
 
-TransmitGate gateWithClient() {
-    TransmitGate gate;
-    gate.setClient(kClient);
-
-    return gate;
-}
-
 }  // namespace
 
 void setUp() { command = Command(); }
@@ -103,13 +74,10 @@ void valid_commands() {
     expectCommand(CommandResult::Ok, {4});
     expectCommand(CommandResult::Ok, {5});
     TEST_ASSERT_TRUE(command.kind == CommandKind::Clear);
-    expectCommand(CommandResult::Ok, {6, 1, 60});
-    TEST_ASSERT_TRUE(command.permission == Permission::Write);
-    TEST_ASSERT_EQUAL_UINT8(60, command.seconds);
-    expectCommand(CommandResult::Ok, {6, 0, 0});
-    TEST_ASSERT_TRUE(command.permission == Permission::None);
-    expectCommand(CommandResult::Ok, {6, 2, 0});
-    TEST_ASSERT_TRUE(command.permission == Permission::Read);
+    expectCommand(CommandResult::Ok, {6, 1});
+    TEST_ASSERT_TRUE(command.maySend);
+    expectCommand(CommandResult::Ok, {6, 0});
+    TEST_ASSERT_FALSE(command.maySend);
     expectCommand(CommandResult::Ok, {7});
     TEST_ASSERT_TRUE(command.kind == CommandKind::RecordAll);
     expectCommand(CommandResult::Ok, {8, 1});
@@ -127,39 +95,14 @@ void valid_commands() {
     TEST_ASSERT_EQUAL_HEX32(0x7ff, command.range.last);
     expectCommand(CommandResult::Ok, {10, 16});
     TEST_ASSERT_EQUAL_UINT8(16, command.count);
-    expectCommand(CommandResult::Ok, {0x10});
-    TEST_ASSERT_TRUE(command.kind == CommandKind::ReadSettings);
-
-    for (const uint8_t kind : {0x00, 0x08, 0x10}) {
-        expectCommand(CommandResult::Ok, {0x11, kind});
-        TEST_ASSERT_TRUE(command.kind == CommandKind::ReadLive);
-        TEST_ASSERT_EQUAL_HEX8(kind, command.liveKind);
-    }
-
-    expectCommand(CommandResult::Ok, {0x13});
-    TEST_ASSERT_TRUE(command.kind == CommandKind::Restart);
-    const std::vector<uint8_t> write = writeCommand();
-    expectCommand(CommandResult::Ok, write);
-    TEST_ASSERT_TRUE(command.kind == CommandKind::WriteSettings);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(write.data() + 1, command.settings,
-                                 kSettingsSize);
-}
-
-void a_changed_bit_in_the_settings_is_found() {
-    for (size_t i = 1; i < kMaxCommandSize; i++) {
-        std::vector<uint8_t> wrong = writeCommand();
-        wrong[i] ^= 0x10;
-        expectCommand(CommandResult::BadValue, wrong);
-    }
 }
 
 void commands_need_their_exact_length() {
     expectCommand(CommandResult::BadLength, {});
 
     const std::vector<std::vector<uint8_t>> valid = {
-        {1}, {2, 250, 0}, {3, 0}, {4}, {5}, {6, 0, 0}, {7}, {8, 0},
-        {9, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {10, 1}, {0x10}, {0x11, 0},
-        writeCommand(), {0x13}};
+        {1}, {2, 250, 0}, {3, 0}, {4}, {5}, {6, 0}, {7}, {8, 0},
+        {9, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {10, 1}};
 
     for (const auto &bytes : valid) {
         expectCommand(CommandResult::Ok, bytes);
@@ -175,7 +118,7 @@ void commands_need_their_exact_length() {
 }
 
 void bad_commands_change_nothing() {
-    command.seconds = 42;
+    command.count = 42;
     expectCommand(CommandResult::UnknownCommand, {0});
     expectCommand(CommandResult::UnknownCommand, {11});
     expectCommand(CommandResult::UnknownCommand, {0x81});
@@ -183,169 +126,91 @@ void bad_commands_change_nothing() {
     expectCommand(CommandResult::BadValue, {2, 0xfb, 0x00});
     expectCommand(CommandResult::BadValue, {2, 0x00, 0xfa});
     expectCommand(CommandResult::BadValue, {3, 2});
-    expectCommand(CommandResult::BadValue, {6, 1, 0});
-    expectCommand(CommandResult::BadValue, {6, 1, 61});
-    expectCommand(CommandResult::BadValue, {6, 0, 1});
-    expectCommand(CommandResult::BadValue, {6, 2, 1});
-    expectCommand(CommandResult::BadValue, {6, 3, 0});
-    // Bits for remote control
-    expectCommand(CommandResult::BadValue, {0x11, 0x01});
-    expectCommand(CommandResult::BadValue, {0x11, 0x18});
-    expectCommand(CommandResult::UnknownCommand, {0x14});
+    expectCommand(CommandResult::BadValue, {6, 2});
+
+    // Those of version 2
+    for (const uint8_t old : {0x10, 0x11, 0x12, 0x13}) {
+        expectCommand(CommandResult::UnknownCommand, {old});
+    }
+
+    expectCommand(CommandResult::UnknownCommand, {0x15});
     expectCommand(CommandResult::BadValue, {8, 2});
     // Too large, the wrong way around, and an unknown type of ID
     expectCommand(CommandResult::BadValue, {9, 0, 0, 0, 0, 0, 0, 8, 0, 0});
     expectCommand(CommandResult::BadValue, {9, 1, 0, 0, 0, 0, 0, 0, 0, 0x20});
     expectCommand(CommandResult::BadValue, {9, 0, 2, 0, 0, 0, 1, 0, 0, 0});
     expectCommand(CommandResult::BadValue, {9, 2, 0, 0, 0, 0, 0, 0, 0, 0});
-    TEST_ASSERT_EQUAL_UINT8(42, command.seconds);
+    TEST_ASSERT_EQUAL_UINT8(42, command.count);
 }
 
-void gate_is_closed_until_a_command() {
-    TransmitGate gate = gateWithClient();
-    TEST_ASSERT_FALSE(gate.mayRead());
-    TEST_ASSERT_FALSE(gate.mayWrite(0));
-    expectAllowed(CommandResult::BadValue, gate.allowWriting(kClient, 0, true, 0));
-    expectAllowed(CommandResult::BadValue, gate.allowWriting(kClient, 61, true, 0));
-    TEST_ASSERT_FALSE(gate.mayRead());
-    expectAllowed(CommandResult::Ok, gate.allowReading(kClient, true));
-    TEST_ASSERT_TRUE(gate.mayRead());
-    TEST_ASSERT_FALSE(gate.mayWrite(0));
+void frames_to_send() {
+    // The example of docs/protocol.md, and then one of every other kind
+    expectCommand(CommandResult::Ok,
+                  {0x14, 0,    0x02, 0x23, 0x01, 0xaa, 0xbb, 5,    0x80, 0xff,
+                   0xff, 0xff, 0x1f, 255,  0x48, 0xff, 0x07, 0,    0x0f, 0,
+                   0,    1,    2,    3,    4,    5,    6,    7,    8});
+    TEST_ASSERT_TRUE(command.kind == CommandKind::Send);
+    TEST_ASSERT_EQUAL_UINT8(4, command.count);
+    const FrameToSend *sent = command.frames;
+    TEST_ASSERT_EQUAL_HEX32(0x123, sent[0].frame.id);
+    TEST_ASSERT_EQUAL_UINT8(2, sent[0].frame.dlc);
+    TEST_ASSERT_EQUAL_HEX8(0xbb, sent[0].frame.data[1]);
+    TEST_ASSERT_FALSE(sent[0].frame.extended || sent[0].frame.remote);
+    TEST_ASSERT_EQUAL_UINT8(0, sent[0].pauseMs);
+    TEST_ASSERT_TRUE(sent[1].frame.extended);
+    TEST_ASSERT_EQUAL_HEX32(0x1fffffff, sent[1].frame.id);
+    TEST_ASSERT_EQUAL_UINT8(0, sent[1].frame.dlc);
+    TEST_ASSERT_EQUAL_UINT8(5, sent[1].pauseMs);
+    // A remote frame has a length, but no data.
+    TEST_ASSERT_TRUE(sent[2].frame.remote);
+    TEST_ASSERT_EQUAL_UINT8(8, sent[2].frame.dlc);
+    TEST_ASSERT_EQUAL_UINT8(255, sent[2].pauseMs);
+    TEST_ASSERT_EQUAL_UINT8(15, sent[3].frame.dlc);
+    TEST_ASSERT_EQUAL_HEX8(8, sent[3].frame.data[7]);
+
+    // Nothing of a command before is left.
+    expectCommand(CommandResult::Ok, {0x14, 0, 0, 1, 0});
+    TEST_ASSERT_EQUAL_UINT8(1, command.count);
+    TEST_ASSERT_EQUAL_HEX8(0, command.frames[0].frame.data[1]);
 }
 
-void allowing_only_reading_ends_writing() {
-    TransmitGate gate = gateWithClient();
-    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 1));
-    // Not for somebody else
-    expectAllowed(CommandResult::NotAllowed, gate.allowReading(kClient + 1, true));
-    TEST_ASSERT_TRUE(gate.mayWrite(2));
-    // This only takes something away, so it always works.
-    expectAllowed(CommandResult::Ok, gate.allowReading(kClient, false));
-    TEST_ASSERT_FALSE(gate.mayWrite(2));
-    TEST_ASSERT_TRUE(gate.mayRead());
-    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 3));
-    TEST_ASSERT_TRUE(gate.mayWrite(3));
-}
+void frames_to_send_must_be_whole_and_possible() {
+    std::vector<uint8_t> bytes = {0x14};
+    expectCommand(CommandResult::BadLength, bytes);
 
-void commands_need_the_right_permission() {
-    const CommandKind all[] = {CommandKind::ReadSettings, CommandKind::ReadLive,
-                               CommandKind::WriteSettings, CommandKind::Restart};
-    TransmitGate gate = gateWithClient();
+    for (size_t i = 0; i < kMaxFramesToSend; i++) {
+        for (const size_t part : {1, 2, 3, 4, 5}) {
+            std::vector<uint8_t> cut = bytes;
+            const uint8_t frame[] = {0, 2, 0xff, 7, 1, 2};
+            cut.insert(cut.end(), frame, frame + part);
+            expectCommand(CommandResult::BadLength, cut);
+        }
 
-    for (const CommandKind kind : all) {
-        TEST_ASSERT_TRUE(isForController(kind));
-        expectAllowed(CommandResult::NotAllowed, gate.check(kind, kClient, 0));
+        bytes.insert(bytes.end(), {0, 2, 0xff, 7, 1, 2});
+        expectCommand(CommandResult::Ok, bytes);
     }
 
-    TEST_ASSERT_FALSE(isForController(CommandKind::SetMode));
-    gate.allowReading(kClient, true);
-    expectAllowed(CommandResult::Ok, gate.check(all[0], kClient, 1));
-    expectAllowed(CommandResult::Ok, gate.check(all[1], kClient, 1));
-    expectAllowed(CommandResult::NotAllowed, gate.check(all[2], kClient, 1));
-    expectAllowed(CommandResult::NotAllowed, gate.check(all[3], kClient, 1));
-    gate.allowWriting(kClient, 1, true, 1);
+    TEST_ASSERT_EQUAL(kMaxFramesToSend, command.count);
+    bytes.insert(bytes.end(), {0, 0, 1, 0});
+    expectCommand(CommandResult::BadLength, bytes);
+    // IDs that are too large, and flags that don't exist
+    expectCommand(CommandResult::BadValue, {0x14, 0, 0, 0, 8});
+    expectCommand(CommandResult::BadValue, {0x14, 0, 0x80, 0, 0, 0, 0x20});
+    expectCommand(CommandResult::BadValue, {0x14, 0, 0x20, 1, 0});
+    expectCommand(CommandResult::BadValue, {0x14, 0, 0x10, 1, 0});
+    // As long as possible: 17 extended ones with 8 bytes, and a short one
+    bytes = {0x14};
 
-    for (const CommandKind kind : all) {
-        expectAllowed(CommandResult::Ok, gate.check(kind, kClient, 1));
-        expectAllowed(CommandResult::NotAllowed, gate.check(kind, kClient + 1, 1));
+    for (int i = 0; i < 17; i++) {
+        bytes.insert(bytes.end(), {0, 0x88, 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8});
     }
-}
 
-void writing_ends_by_itself() {
-    TransmitGate gate = gateWithClient();
-    TEST_ASSERT_EQUAL_UINT8(0, gate.secondsToWrite(5));
-    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 2, true, 5));
-    TEST_ASSERT_EQUAL_UINT8(2, gate.secondsToWrite(5));
-    const uint64_t end = 5 + 2 * kSecond;
-    TEST_ASSERT_EQUAL_UINT64(end, gate.writeUntilUs());
-    TEST_ASSERT_EQUAL_UINT8(1, gate.secondsToWrite(end - 1));
-    TEST_ASSERT_TRUE(gate.mayWrite(end - 1));
-    TEST_ASSERT_FALSE(gate.mayWrite(end));
-    // Otherwise nobody could find out what was stored.
-    TEST_ASSERT_TRUE(gate.mayRead());
-    TEST_ASSERT_EQUAL_UINT8(0, gate.secondsToWrite(end));
-    // A 32-bit number of milliseconds would start again here.
-    TEST_ASSERT_FALSE(gate.mayWrite(5 + 4294967296ULL * 1000));
-}
-
-void close_ends_everything() {
-    TransmitGate gate = gateWithClient();
-    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 1));
-    gate.close();
-    TEST_ASSERT_FALSE(gate.mayWrite(2));
-    TEST_ASSERT_FALSE(gate.mayRead());
-}
-
-void bus_failure_stays_until_the_next_client() {
-    TransmitGate gate = gateWithClient();
-    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 1));
-    gate.busFailed();
-    TEST_ASSERT_FALSE(gate.mayWrite(2));
-    TEST_ASSERT_FALSE(gate.mayRead());
-    expectAllowed(CommandResult::BusFailed, gate.allowReading(kClient, true));
-    expectAllowed(CommandResult::BusFailed, gate.allowWriting(kClient, 1, true, 2));
-    expectAllowed(CommandResult::BusFailed,
-                  gate.check(CommandKind::ReadLive, kClient, 2));
-    gate.close();
-    gate.setClient(kClient);
-    expectAllowed(CommandResult::BusFailed, gate.allowReading(kClient, true));
-    TEST_ASSERT_FALSE(gate.mayRead());
-    gate.setClient(0);
-    gate.setClient(kClient + 1);
-    expectAllowed(CommandResult::Ok, gate.allowReading(kClient + 1, true));
-}
-
-void only_the_connected_client_can_open_the_gate() {
-    TransmitGate gate;
-    // Nobody trusted is connected.
-    expectAllowed(CommandResult::NotAllowed, gate.allowWriting(0, 1, true, 1));
-    expectAllowed(CommandResult::NotAllowed, gate.allowReading(0, true));
-    gate.setClient(kClient);
-    expectAllowed(CommandResult::NotAllowed, gate.allowReading(kClient + 1, true));
-    expectAllowed(CommandResult::NotAllowed,
-                  gate.allowWriting(kClient + 1, 1, true, 1));
-    TEST_ASSERT_FALSE(gate.mayRead());
-    expectAllowed(CommandResult::Ok, gate.allowWriting(kClient, 60, true, 1));
-    gate.setClient(kClient);
-    TEST_ASSERT_TRUE(gate.mayWrite(2));
-    // What was allowed isn't for the next one.
-    gate.setClient(kClient + 1);
-    TEST_ASSERT_FALSE(gate.mayWrite(2));
-    TEST_ASSERT_FALSE(gate.mayRead());
-}
-
-void gate_needs_a_proven_bit_rate() {
-    TransmitGate gate = gateWithClient();
-    expectAllowed(CommandResult::RateNotProven,
-                  gate.allowWriting(kClient, 1, false, 1));
-    expectAllowed(CommandResult::RateNotProven, gate.allowReading(kClient, false));
-    TEST_ASSERT_FALSE(gate.mayRead());
-    expectAllowed(CommandResult::Ok, gate.allowReading(kClient, true));
-    expectAllowed(CommandResult::RateNotProven,
-                  gate.allowWriting(kClient, 1, false, 1));
-}
-
-void rate_proof_needs_clean_and_recent_frames() {
-    RateProof proof;
-    constexpr uint32_t needed = RateProof::kFramesNeeded;
-    TEST_ASSERT_FALSE(proof.valid(0));
-    proof.update(needed - 1, 0, kSecond);
-    TEST_ASSERT_FALSE(proof.valid(kSecond));
-    proof.update(needed, 0, kSecond);
-    TEST_ASSERT_TRUE(proof.valid(kSecond));
-    // Nothing new
-    proof.update(needed, 0, 2 * kSecond);
-    TEST_ASSERT_TRUE(proof.valid(kSecond + RateProof::kMaxAgeUs - 1));
-    TEST_ASSERT_FALSE(proof.valid(kSecond + RateProof::kMaxAgeUs));
-    // After an error, all of them are needed again.
-    proof.update(needed + 1, 1, 3 * kSecond);
-    TEST_ASSERT_FALSE(proof.valid(3 * kSecond));
-    proof.update(2 * needed, 1, 3 * kSecond);
-    TEST_ASSERT_FALSE(proof.valid(3 * kSecond));
-    proof.update(2 * needed + 1, 1, 3 * kSecond);
-    TEST_ASSERT_TRUE(proof.valid(3 * kSecond));
-    proof.reset();
-    TEST_ASSERT_FALSE(proof.valid(3 * kSecond));
+    bytes.insert(bytes.end(), {0, 1, 1, 0, 9});
+    TEST_ASSERT_EQUAL(kMaxCommandSize, bytes.size());
+    expectCommand(CommandResult::Ok, bytes);
+    bytes[bytes.size() - 4] = 2;
+    bytes.push_back(9);
+    expectCommand(CommandResult::BadLength, bytes);
 }
 
 void filter_records_everything_unless_told_otherwise() {
@@ -1019,14 +884,13 @@ void status_has_the_documented_bytes() {
     status.filterMode = FilterMode::OnlyListed;
     status.filterSize = 1;
     status.leftOut = 0x0a0b;
-    status.secondsToWrite = 59;
     uint8_t out[kStatusSize];
     encodeStatus(status, out);
     const uint8_t expected[] = {1, 0x39, 1, 0, 250, 0, 1, 2, 3, 0,
                                 4, 3,    2, 1, 4,   0, 0, 0, 5, 0,
                                 0, 0,    6, 0, 0,   0, 7, 0, 0, 0,
                                 8, 7,    6, 5, 4,   3, 2, 1, 1, 0x0b,
-                                0x0a, 0, 0, 59};
+                                0x0a, 0, 0, 0};
     TEST_ASSERT_EQUAL(sizeof(expected), kStatusSize);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, kStatusSize);
     status = Status();
@@ -1051,14 +915,14 @@ void status_has_the_documented_bytes() {
 
 // The example in docs/protocol.md
 void version_answer_has_the_documented_bytes() {
-    expectAnswer({0x81, 0, 2, 1, 0, 1, 0xc3, 0, 0x10, 32, 15, 0, 0, 0}, 0x01,
-                 CommandResult::Ok, {{2, 1, 0}, 4096, kFeatures});
+    expectAnswer({0x81, 0, 3, 0, 0, 1, 0xc3, 0, 0x10, 32, 0x17, 0, 0, 0}, 0x01,
+                 CommandResult::Ok, {{3, 0, 0}, 4096, kFeatures});
     expectAnswer({0x81, 0, 2, 3, 4, 1, 0xc3, 6, 5, 32, 0x0a, 9, 8, 7}, 0x01,
                  CommandResult::Ok, {{2, 3, 4}, 0x0506, 0x0708090a});
 }
 
 void other_answers_have_no_version() {
-    const Version version = {{2, 1, 0}, 4096, kFeatures};
+    const Version version = {{3, 0, 0}, 4096, kFeatures};
     expectAnswer({0x81, 2}, 0x01, CommandResult::BadLength, version);
     expectAnswer({0x83, 0}, 0x03, CommandResult::Ok, version);
     expectAnswer({0x83, 3}, 0x03, CommandResult::BadValue, version);
@@ -1071,25 +935,17 @@ void features_have_the_documented_bits() {
     TEST_ASSERT_EQUAL_HEX32(0x01, kFindsBitrate);
     TEST_ASSERT_EQUAL_HEX32(0x02, kSendsHistory);
     TEST_ASSERT_EQUAL_HEX32(0x04, kCanSend);
-    TEST_ASSERT_EQUAL_HEX32(0x08, kTalksToVotol);
-    TEST_ASSERT_EQUAL_HEX32(0x0f, kFeatures);
+    TEST_ASSERT_EQUAL_HEX32(0x10, kSendsFrames);
+    TEST_ASSERT_EQUAL_HEX32(0x17, kFeatures);
 }
 
 int main() {
     UNITY_BEGIN();
     RUN_TEST(valid_commands);
-    RUN_TEST(a_changed_bit_in_the_settings_is_found);
     RUN_TEST(commands_need_their_exact_length);
     RUN_TEST(bad_commands_change_nothing);
-    RUN_TEST(gate_is_closed_until_a_command);
-    RUN_TEST(allowing_only_reading_ends_writing);
-    RUN_TEST(commands_need_the_right_permission);
-    RUN_TEST(writing_ends_by_itself);
-    RUN_TEST(close_ends_everything);
-    RUN_TEST(bus_failure_stays_until_the_next_client);
-    RUN_TEST(only_the_connected_client_can_open_the_gate);
-    RUN_TEST(gate_needs_a_proven_bit_rate);
-    RUN_TEST(rate_proof_needs_clean_and_recent_frames);
+    RUN_TEST(frames_to_send);
+    RUN_TEST(frames_to_send_must_be_whole_and_possible);
     RUN_TEST(filter_records_everything_unless_told_otherwise);
     RUN_TEST(filter_compares_both_limits_and_the_type);
     RUN_TEST(example_with_two_ranges_to_leave_out);
