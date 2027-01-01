@@ -179,9 +179,9 @@ times while the adapter sent. Nobody tried it yet with python-can, SavvyCAN or `
 other devices on the bus, with Revvia, with a phone or over Bluetooth, on Windows or macOS, or
 with a real controller. Three things were only tried in simulations: waking up after the computer
 slept, plugging USB in again while the adapter keeps its power, and USB requests that the adapter
-refuses. On a completely full bus, USB isn't fast enough for every frame above 250 kbit/s, and the
-rest is lost: an earlier build of 2.2 passed on about 2,100 frames each second at 500 kbit/s, and
-1,300 at 1,000 kbit/s.
+refuses. On a completely full bus with 8 bytes in each frame, USB passed on everything for 15
+seconds: about 1,880 frames each second at 250 kbit/s, 3,760 at 500 and 7,520 at 1,000. Shorter
+frames, of which more fit on the bus, weren't tried.
 
 **Version 2.1, with the connection over USB, was only tested at a desk,** with
 [a program](bench-tests.md#over-usb) on Linux and a simulated controller, on 2027-01-01. Its 10
