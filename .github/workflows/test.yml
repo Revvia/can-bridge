@@ -32,7 +32,23 @@ jobs:
           objdump=$(ls ~/.platformio/packages/toolchain-xtensa-esp32s3/bin/*-objdump)
           "$objdump" -d .pio/build/atoms3-lite/firmware.elf > firmware.txt
           for name in $(sed -n 's/^    -Wl,--wrap=//p' platformio.ini |
-              grep -v '^ble_hs_hci_cmd_tx$'); do
+              grep -vx -e ble_hs_hci_cmd_tx -e cdcd_xfer_cb); do
             grep -q "call.*<__wrap_$name>" firmware.txt ||
               { echo "Nothing calls $name"; exit 1; }
           done
+      # The USB library has this one in a table, so nothing calls it by its name.
+      - name: Check that the table of the USB library has our function
+        run: |
+          nm=$(ls ~/.platformio/packages/toolchain-xtensa-esp32s3/bin/*esp32s3-elf-nm)
+          "$nm" .pio/build/atoms3-lite/firmware.elf > symbols.txt
+          python3 - << 'END'
+          import pathlib
+
+          symbols = {line.split()[-1]: int(line.split()[0], 16)
+                     for line in open("symbols.txt") if len(line.split()) == 3}
+          firmware = pathlib.Path(".pio/build/atoms3-lite/firmware.bin").read_bytes()
+          ours, original = (symbols[name].to_bytes(4, "little")
+                            for name in ("__wrap_cdcd_xfer_cb", "cdcd_xfer_cb"))
+          # Our function calls the original one directly, so its address is nowhere.
+          assert ours in firmware and original not in firmware, "The table has another function"
+          END
