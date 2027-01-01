@@ -343,7 +343,10 @@ void frames_outlive_their_client_but_their_answer_does_not() {
     run(300);
     TEST_ASSERT_EQUAL(0, phone.answers.size());
     TEST_ASSERT_EQUAL(3, hardware.sent.size());
+    // When no buffer is free, it tries again.
+    phone.noBuffer = 3;
     expectPhoneAnswer({0x14, 0, 0, 4, 0}, {0x94, 0, 1});
+    TEST_ASSERT_EQUAL(0, phone.noBuffer);
     expectPhoneAnswer({0x06, 0}, {0x86, 0});
 }
 

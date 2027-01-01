@@ -64,7 +64,8 @@ struct FakeHardware {
     // Already in the driver's queue. They come first.
     std::deque<twai_message_t> waiting;
     std::vector<twai_message_t> sent;
-    bool refusesFrames = false;
+    // The driver refuses so many of the next frames.
+    int refusesNext = 0;
     bool started = false;
     // Whether another device confirms what this one sends
     bool confirms = true;
@@ -376,9 +377,15 @@ inline esp_err_t twai_transmit(const twai_message_t *message, TickType_t) {
     hardware.sendInTime();
 
     if ((message->data_length_code > 8 && !message->dlc_non_comp) ||
-        hardware.refusesFrames || !hardware.controllerDrivesBus ||
+        !hardware.controllerDrivesBus ||
         hardware.mode != TWAI_MODE_NORMAL || hardware.busOff ||
         hardware.unconfirmed > hardware.transmitQueue) {
+        return ESP_FAIL;
+    }
+
+    if (hardware.refusesNext > 0) {
+        hardware.refusesNext -= 1;
+
         return ESP_FAIL;
     }
 

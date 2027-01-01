@@ -9,7 +9,7 @@ namespace {
 
 constexpr char kStart = '!';
 constexpr size_t kChecksumSize = 2;
-// Room that frames must leave for answers, the longest of which has the version
+// Room that frames must leave for answers and the status
 constexpr size_t kReserved = 512;
 // What a line has besides the content: see send()
 constexpr size_t kLineExtra = 3 + 2 * kChecksumSize + 1;

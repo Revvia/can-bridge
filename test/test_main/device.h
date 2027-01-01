@@ -20,6 +20,8 @@ struct FakePhone {
     uint16_t connection = PairingGuard::kNoLink;
     std::deque<ClientLink::RawCommand> commands;
     std::vector<std::vector<uint8_t>> answers;
+    // So many of the next answers find no free buffer.
+    int noBuffer = 0;
     std::vector<std::vector<uint8_t>> frames;
     std::vector<uint8_t> status;
 };
@@ -106,6 +108,12 @@ bool BleLink::sendFrames(const uint8_t *data, size_t size) {
     return true;
 }
 bool BleLink::answer(const uint8_t *data, size_t size) {
+    if (phone.noBuffer > 0) {
+        phone.noBuffer -= 1;
+
+        return false;
+    }
+
     phone.answers.emplace_back(data, data + size);
 
     return true;

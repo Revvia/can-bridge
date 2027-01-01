@@ -292,7 +292,7 @@ bool handleCommand(ClientLink &link) {
 
     // It can have come just now.
     noticeClients();
-    // Too large for the stack
+    // Large for the stack, where parseCommand() has one, too
     static Command command;
     CommandResult result = parseCommand(raw.data, raw.length, command);
 

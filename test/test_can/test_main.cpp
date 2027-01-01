@@ -394,6 +394,27 @@ void what_was_handed_over_goes_out() {
     TEST_ASSERT_TRUE(f.can.setBitrate(500));
 }
 
+void takes_all_of_them_or_none() {
+    Fixture f;
+    f.can.allowSending(true);
+    f.run(10000);
+    CanFrame other;
+    other.fromSlcan = true;
+
+    // 256 can wait.
+    for (int i = 0; i < 250; i++) {
+        TEST_ASSERT_TRUE(f.can.send(other));
+    }
+
+    TEST_ASSERT_EQUAL(static_cast<int>(CommandResult::Busy),
+                      static_cast<int>(f.sendAll(std::vector<uint8_t>(7, 0))));
+    TEST_ASSERT_EQUAL(static_cast<int>(CommandResult::Ok),
+                      static_cast<int>(f.sendAll(std::vector<uint8_t>(6, 0))));
+    f.run(50000);
+    TEST_ASSERT_EQUAL(256, hardware.sent.size());
+    f.expectSent(CommandResult::Ok, 6);
+}
+
 // Without a client, they have as much time as with one.
 void a_stall_cuts_nothing_after_a_disconnect() {
     Fixture f;
@@ -461,9 +482,8 @@ void nothing_goes_out_after_a_lost_frame() {
         TEST_ASSERT_EQUAL(2, hardware.sent.size());
 
         if (way == 0) {
-            hardware.refusesFrames = true;
+            hardware.refusesNext = 1;
             f.run(45000);
-            hardware.refusesFrames = false;
         } else if (way == 1) {
             hardware.busOff = true;
         } else if (way == 2) {
@@ -710,6 +730,7 @@ int main() {
     RUN_TEST(sends_several_frames_in_order);
     RUN_TEST(waits_between_frames);
     RUN_TEST(what_was_handed_over_goes_out);
+    RUN_TEST(takes_all_of_them_or_none);
     RUN_TEST(a_stall_cuts_nothing_after_a_disconnect);
     RUN_TEST(gives_up_when_nobody_confirms);
     RUN_TEST(nothing_goes_out_after_a_lost_frame);
