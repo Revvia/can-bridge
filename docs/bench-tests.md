@@ -30,7 +30,7 @@ detail was checked. The others have not been done yet. With version 2, only pair
 
 ## Sending, with a simulated controller
 
-`tools/pretend_controller.py` plays a Votol controller through a USB CAN adapter with slcan firmware, such as a CANable 2. It needs Linux or macOS with Python, and a bus like in test 13, **with nothing else on it, and never a vehicle.** It says what it hears, and warns about messages that must never come. Reading, writing and restarting worked with version 2 (2026-12-31).
+`tools/pretend_controller.py` plays a Votol controller through a USB CAN adapter with slcan firmware, such as a CANable 2. It needs Linux or macOS with Python, and a bus like in test 13, **with nothing else on it, and never a vehicle.** It says what it hears, and warns about messages that must never come. It saves no log. To keep one: `python3 -u tools/pretend_controller.py | tee controller.log`. This replaces an older log. Reading, writing and restarting worked with version 2 (2026-12-31).
 
 17. **Start it:** `python3 tools/pretend_controller.py`. The light of the adapter flickers green when a phone is connected.
 18. **Nothing while only recording:** record with Revvia for a minute, through "Bluetooth CAN Adapter" on the Capture page. The program heard nothing.

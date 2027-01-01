@@ -156,9 +156,10 @@ What remains:
 2026-12-31, with Revvia in Chrome on Linux. Every setting that can be read over CAN was the
 same as with the blue Votol adapter. Then it changed one setting, the soft start level, and
 changed it back. Reading after each write showed exactly that, and no other setting had
-changed. It isn't confirmed whether the adapter or a person restarted the controller after
-the writes. [Only reading after a restart shows what was
-stored](controller.md#the-settings).
+changed. After writing, the controller restarted by itself, as the owner saw. Revvia sends
+`13` after a write, so that very likely works, but the CAN bus wasn't recorded. Nobody noted
+whether the settings were read before or after the restart, so [it isn't certain that they
+were stored](controller.md#the-settings).
 
 With [a simulated controller](bench-tests.md#sending-with-a-simulated-controller), reading, live
 values, writing and restarting worked the same day, and it refused to read or write before
@@ -174,7 +175,7 @@ doesn't acknowledge frames either. The rest was only tested on a computer:
 - **Version 2 with any other controller,** and other settings than that one. Its messages are
   the same, byte for byte, as the ones of the blue Votol adapter that were recorded on a
   Metacycle.
-- Restarting a real controller with `13`: not confirmed
+- A recording of restarting a real controller with `13`
 - That phones stay paired when Revvia's install page installs again
 - Live values from a real controller
 - What happens on a real controller when a write fails or is interrupted
