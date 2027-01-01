@@ -5,6 +5,7 @@ import threading
 import time
 import tty
 import unittest
+from unittest import mock
 
 import desk_test as desk
 
@@ -36,6 +37,92 @@ class MessageTest(unittest.TestCase):
 
         with self.assertRaises(desk.Failed):
             desk.frames_in(head + frames + b"\0")
+
+
+    def test_reads_the_status(self):
+        data = bytearray(44)
+
+        for at, value in ((10, 1), (14, 2), (18, 3), (22, 4), (26, 5), (30, 6)):
+            data[at] = value
+
+        status = desk.Status(data)
+        self.assertEqual(
+            (status.received, status.sent, status.lost, status.overwritten, status.uptime),
+            (1, 2, 4, 5, 6),
+        )
+
+    def test_compares_what_a_write_changes(self):
+        other = bytearray(desk.SETTINGS)
+        other[desk.IGNORED[0]] ^= 1
+        self.assertTrue(desk.same(desk.SETTINGS, other))
+        other[30] ^= 1
+        self.assertFalse(desk.same(desk.SETTINGS, other))
+
+
+class FakeCanable:
+    """Hears nothing, because the adapter is on another bus."""
+
+    def open(self):
+        pass
+
+    def read(self, seconds):
+        time.sleep(seconds)
+        return []
+
+    def send(self, *_):
+        pass
+
+
+class VehicleTest(unittest.TestCase):
+    """The adapter is connected to a real controller by mistake."""
+
+    def setUp(self):
+        self.asked = []
+        self.settings = desk.SETTINGS
+        test = self
+
+        class OnVehicle:
+            def connect(self):
+                pass
+
+            def close(self):
+                pass
+
+            def wait(self, *_):
+                pass
+
+            def write(self, data):
+                test.asked.append(data)
+
+            def ask(self, command, _=7):
+                test.asked.append(command)
+                is_first = len(test.asked) == 1 and command == b"\x10"
+
+                return (desk.NOT_ALLOWED if is_first else 0), b""
+
+            def must(self, command, _=7):
+                self.ask(command)
+
+                return test.settings
+
+        patches = [
+            mock.patch.object(desk, "Adapter", lambda *_: OnVehicle()),
+            mock.patch.object(desk, "adapter_path", lambda: ""),
+        ]
+
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_writes_nothing(self):
+        for test in (desk.test_settings, desk.test_gone_while_writing):
+            self.asked.clear()
+
+            with self.assertRaises(desk.Unsafe):
+                desk.run(FakeCanable(), [("", test)])
+
+            self.assertIn(b"\x10", self.asked)
+            self.assertEqual([x for x in self.asked if len(x) > 3], [])
 
 
 class AdapterTest(unittest.TestCase):

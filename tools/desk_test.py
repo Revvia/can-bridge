@@ -6,7 +6,11 @@ usage: tools/desk_test.py
 Needs Linux, the adapter with version 2.1 or later, and a CANable 2 with its serial
 (slcan) firmware. Connect both to this computer, and only their H and L with each other.
 NEVER USE THIS ON A VEHICLE: it fills the bus, and writes settings. It plays the
-controller itself, and stops when anything else is on the bus.
+controller itself. It listens first and stops when anything is there, and only writes
+after the adapter read the settings that it made up for this run.
+
+No phone may be connected, and nothing else may use the two: not Revvia, and not
+pretend_controller.py.
 
 It can't test the light, the buttons, Bluetooth, and what Revvia shows.
 """
@@ -37,7 +41,6 @@ from pretend_controller import (
 
 ADAPTER = "/dev/serial/by-id/usb-Revvia_Revvia_CAN_Bridge_*"
 NAME = "Revvia CAN Bridge"
-ALLOW_NOTHING = bytes([6, 0, 0])
 ALLOW_READING = bytes([6, 2, 0])
 ALLOW_WRITING = bytes([6, 1, 60])
 NOT_ALLOWED = 6
@@ -45,8 +48,16 @@ NOT_PROVEN = 7
 BUSY = 4
 
 
+# Settings that mean nothing here. Random ones show whose settings these are.
+MADE_UP = range(20, 28)
+
+
 class Failed(Exception):
     pass
+
+
+class Unsafe(Exception):
+    """Perhaps the adapter isn't only connected to the CANable. Ends everything."""
 
 
 def expect(is_right, text):
@@ -75,10 +86,8 @@ def content_of(line):
 
 class Status:
     def __init__(self, data):
-        self.bits = data[1]
-        self.is_running = data[2] == 1
-        self.received, self.sent, self.bus_errors, self.lost, self.overwritten = (
-            struct.unpack_from("<5I", data, 10)
+        self.received, self.sent, _, self.lost, self.overwritten = struct.unpack_from(
+            "<5I", data, 10
         )
         self.uptime = struct.unpack_from("<Q", data, 30)[0]
 
@@ -105,15 +114,22 @@ def frames_in(packet):
 
 
 class Adapter:
-    """A program that has the port open."""
+    """A program that has the port open. Use it with "with", so that it gets closed."""
 
-    def __init__(self, path, meanwhile=lambda seconds: time.sleep(seconds)):
+    def __init__(self, path, meanwhile=time.sleep):
         self.file = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         tty.setraw(self.file, termios.TCSANOW)
         self.meanwhile = meanwhile
         self.is_silent = False
+        self.status_at = time.monotonic()
         self.text = b""
         self.reset()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
 
     def reset(self):
         self.messages = []
@@ -121,7 +137,9 @@ class Adapter:
         self.others = []
 
     def close(self):
-        os.close(self.file)
+        if self.file is not None:
+            os.close(self.file)
+            self.file = None
 
     def write(self, data):
         while data:
@@ -145,8 +163,11 @@ class Adapter:
                 if message:
                     self.messages.append(message)
 
-                    if message[0] == "S" and not self.is_silent:
-                        self.write(line_of("K"))
+                    if message[0] == "S":
+                        self.status_at = time.monotonic()
+
+                        if not self.is_silent:
+                            self.write(line_of("K"))
                 elif line.startswith(b"!"):
                     self.damaged += 1
                 elif line.strip():
@@ -222,43 +243,53 @@ def adapter_path():
     return found[0]
 
 
+def expect_silent_bus():
+    """The adapter hears nothing either, while the CANable sends nothing."""
+    with Adapter(adapter_path()) as adapter:
+        adapter.connect()
+        before = adapter.status().received
+        adapter.wait(3)
+
+        if adapter.status().received != before:
+            raise Unsafe("the adapter hears something, and it isn't the CANable")
+
+
 def test_name(_):
     tty_name = Path(adapter_path()).resolve().name
     device = Path(f"/sys/class/tty/{tty_name}/device/..").resolve()
-    ids, product = (
-        [(device / x).read_text().strip() for x in ("idVendor", "idProduct")],
-        (device / "product").read_text().strip(),
-    )
+    ids = ":".join((device / x).read_text().strip() for x in ("idVendor", "idProduct"))
+    product = (device / "product").read_text().strip()
     expect(product == NAME, f"the name is {product}")
 
-    return f"{product}, {':'.join(ids)}"
+    return f"{product}, {ids}"
 
 
 def test_no_restart(_):
     """Opening, closing and every signal leave it running."""
-    adapter = Adapter(adapter_path())
-    adapter.connect()
-    started = adapter.status().uptime
-    begun = time.monotonic()
-    version = adapter.must(b"\x01")
+    with Adapter(adapter_path()) as adapter:
+        adapter.connect()
+        started = adapter.status().uptime
+        begun = time.monotonic()
+        version = adapter.must(b"\x01")
 
-    # What esptool and the Arduino IDE do to restart a board into its download mode
-    for dtr, rts in [(0, 0), (1, 0), (0, 1), (1, 1), (1, 0), (0, 0), (0, 1), (0, 0)]:
-        adapter.signals(dtr, rts)
-        time.sleep(0.05)
+        # What esptool and the Arduino IDE do to restart a board into its download mode
+        for dtr, rts in [
+            (0, 0), (1, 0), (0, 1), (1, 1), (1, 0), (0, 0), (0, 1), (0, 0),
+        ]:  # fmt: skip
+            adapter.signals(dtr, rts)
+            time.sleep(0.05)
 
-    speeds = termios.tcgetattr(adapter.file)
-    speeds[4] = speeds[5] = termios.B1200
-    termios.tcsetattr(adapter.file, termios.TCSANOW, speeds)
-    time.sleep(0.2)
-    adapter.close()
+        speeds = termios.tcgetattr(adapter.file)
+        speeds[4] = speeds[5] = termios.B1200
+        termios.tcsetattr(adapter.file, termios.TCSANOW, speeds)
+        time.sleep(0.2)
+
     time.sleep(1)
 
     for _ in range(5):
-        adapter = Adapter(adapter_path())
-        adapter.connect()
-        uptime = adapter.status().uptime
-        adapter.close()
+        with Adapter(adapter_path()) as adapter:
+            adapter.connect()
+            uptime = adapter.status().uptime
 
     passed = (time.monotonic() - begun) * 1e6
     expect(abs(uptime - started - passed) < 1.5e6, "it restarted")
@@ -273,83 +304,81 @@ def start_flood(canable):
 
 
 def test_full_bus(canable):
-    adapter = Adapter(adapter_path())
-    adapter.connect()
-    start_flood(canable)
-    adapter.must(b"\x03\x00")
-    adapter.wait(2)
-    before = adapter.status()
-    adapter.reset()
-    begun = time.monotonic()
-    adapter.wait(20)
-    passed = time.monotonic() - begun
-    frames = adapter.frames()
-    after = adapter.status()
-    adapter.must(b"\x04")
-    adapter.close()
-    rate = len(frames) / passed
-    expect(rate > 1500, f"only {rate:.0f} frames each second. Does it stay silent?")
-    expect(set(frames) == {(0x123, bytes(range(8)))}, "a frame is wrong")
-    expect(adapter.damaged == 0, f"{adapter.damaged} damaged lines")
-    expect(after.lost == before.lost, "frames lost before the memory")
-    expect(after.overwritten == before.overwritten, "frames lost in the memory")
+    with Adapter(adapter_path()) as adapter:
+        adapter.connect()
+        start_flood(canable)
+        adapter.must(b"\x03\x00")
+        adapter.wait(2)
+        before = adapter.status()
+        adapter.reset()
+        begun = time.monotonic()
+        adapter.wait(20)
+        passed = time.monotonic() - begun
+        frames = adapter.frames()
+        after = adapter.status()
+        rate = len(frames) / passed
+        expect(rate > 1500, f"only {rate:.0f} frames each second. Does it stay silent?")
+        expect(set(frames) == {(0x123, bytes(range(8)))}, "a frame is wrong")
+        expect(adapter.damaged == 0, f"{adapter.damaged} damaged lines")
+        expect(after.lost == before.lost, "frames lost before the memory")
+        expect(after.overwritten == before.overwritten, "frames lost in the memory")
 
     return f"{len(frames)} frames, {rate:.0f} each second, none missing, nobody confirmed"
 
 
 def test_slow_program(canable):
     """A program that doesn't read holds nothing up, and losses are counted."""
-    adapter = Adapter(adapter_path())
-    adapter.connect()
-    start_flood(canable)
-    adapter.must(b"\x03\x00")
-    before = adapter.status()
+    with Adapter(adapter_path()) as adapter:
+        adapter.connect()
+        start_flood(canable)
+        adapter.must(b"\x03\x00")
+        before = adapter.status()
 
-    # It only says that it is there.
-    for _ in range(8):
-        time.sleep(1)
-        adapter.write(line_of("K"))
+        # It only says that it is there.
+        for _ in range(8):
+            time.sleep(1)
+            adapter.write(line_of("K"))
 
-    adapter.wait(2)
-    after = adapter.status()
-    expect(after.uptime > before.uptime + 8e6, "it restarted")
-    expect(after.received - before.received > 12000, "it stopped receiving")
-    expect(after.overwritten > before.overwritten, "the loss isn't counted")
-    adapter.reset()
-    adapter.wait(3)
-    count = len(adapter.frames())
-    adapter.close()
-    expect(count > 4000, "it isn't fast again")
+        adapter.wait(2)
+        after = adapter.status()
+        expect(after.uptime > before.uptime + 8e6, "it restarted")
+        expect(after.received - before.received > 12000, "it stopped receiving")
+        expect(after.overwritten > before.overwritten, "the loss isn't counted")
+        adapter.reset()
+        adapter.wait(3)
+        expect(len(adapter.frames()) > 4000, "it isn't fast again")
 
     return f"{after.overwritten - before.overwritten} lost and counted, then fast again"
 
 
 def test_other_program(canable):
     """slcan only listens."""
-    adapter = Adapter(adapter_path())
-    start_flood(canable)
-    adapter.write(b"\rC\rS5\rO\r")
-    adapter.wait(1)
-    adapter.reset()
-    adapter.write(b"F\r")
-    adapter.wait(5)
-    frames = [x for x in adapter.others if x.startswith(b"t")]
-    wrong = [x for x in frames if x != b"t12380001020304050607"]
-    expect(len(frames) > 7500, f"only {len(frames)} frames")
-    # An answer without a line of its own can be before one.
-    expect(len(wrong) < 3, f"wrong: {wrong[:3]}")
-    adapter.reset()
-    adapter.write(b"F\rt1000\r")
-    adapter.wait(0.5)
-    expect(any(b"F00" in x for x in adapter.others), "it reports problems")
-    expect(any(b"\a" in x for x in adapter.others), "it didn't refuse to send")
-    adapter.write(b"C\r")
-    adapter.wait(0.2)
-    adapter.connect()
-    sent = adapter.status().sent
-    adapter.close()
+    with Adapter(adapter_path()) as adapter:
+        adapter.connect()
+        sent = adapter.status().sent
+        adapter.write(line_of("B"))
+        adapter.wait(0.2)
+        start_flood(canable)
+        adapter.write(b"\rC\rS5\rO\r")
+        adapter.wait(1)
+        adapter.reset()
+        adapter.write(b"F\r")
+        adapter.wait(5)
+        frames = [x for x in adapter.others if x.startswith(b"t")]
+        wrong = [x for x in frames if x != b"t12380001020304050607"]
+        expect(len(frames) > 7500, f"only {len(frames)} frames")
+        expect(not wrong, f"wrong: {wrong[:3]}")
+        adapter.reset()
+        adapter.write(b"F\rt1000\r")
+        adapter.wait(0.5)
+        expect(any(b"F00" in x for x in adapter.others), "it reports problems")
+        expect(any(b"\a" in x for x in adapter.others), "it didn't refuse to send")
+        adapter.write(b"C\r")
+        adapter.wait(0.2)
+        adapter.connect()
+        expect(adapter.status().sent == sent, "it sent something")
 
-    return f"{len(frames)} frames in 5 s, and sending is refused ({sent} sent since the start)"
+    return f"{len(frames)} frames in 5 s, and sending is refused"
 
 
 class Bench:
@@ -359,13 +388,31 @@ class Bench:
         canable.open()
         self.said = []
         self.controller = Controller(self.said.append)
+        settings = bytearray(SETTINGS)
+
+        for at in MADE_UP:
+            settings[at] = 1 + os.urandom(1)[0] % 255
+
+        self.controller.stored = self.controller.shown = bytes(settings)
         self.player = Player(canable, self.controller)
         self.adapter = None
         self.open()
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.adapter.close()
+
     def open(self):
         self.adapter = Adapter(adapter_path(), self.player.step)
         self.adapter.connect()
+
+    def play(self, seconds):
+        end = time.monotonic() + seconds
+
+        while time.monotonic() < end:
+            self.player.step(0.001)
 
     def allow(self, command):
         for _ in range(15):
@@ -380,11 +427,27 @@ class Bench:
         raise Failed("it doesn't hear the bus")
 
     def read(self):
-        return self.adapter.must(b"\x10")
+        """Fails for good unless these are the settings of the played controller."""
+        settings = self.adapter.must(b"\x10")
+
+        if settings != self.controller.shown:
+            raise Unsafe("these settings are from somewhere else, or damaged")
+
+        self.check()
+
+        return settings
+
+    def write_command(self, settings):
+        """Only this makes one, so nothing is written before read() agreed."""
+        self.read()
+
+        return b"\x12" + settings + crc16(settings).to_bytes(2, "little")
 
     def check(self):
         bad = [x for x in self.said if "!!!" in x]
-        expect(not bad, f"the controller got: {bad}")
+
+        if bad:
+            raise Unsafe(f"the controller got: {bad}")
 
 
 def changed(settings, value):
@@ -395,115 +458,83 @@ def changed(settings, value):
     return bytes(settings)
 
 
-def write_command(settings):
-    return b"\x12" + settings + crc16(settings).to_bytes(2, "little")
-
-
 def same(one, other):
+    """Apart from what the controller ignores in a write"""
     return all(a == b for i, (a, b) in enumerate(zip(one, other)) if i not in IGNORED)
 
 
 def test_settings(canable):
-    bench = Bench(canable)
-    adapter = bench.adapter
-    expect(adapter.ask(b"\x10")[0] == NOT_ALLOWED, "it reads without permission")
-    bench.allow(ALLOW_READING)
-    settings = bench.read()
-    expect(settings == SETTINGS, "the settings are wrong")
+    with Bench(canable) as bench:
+        adapter = bench.adapter
+        expect(adapter.ask(b"\x10")[0] == NOT_ALLOWED, "it reads without permission")
+        bench.allow(ALLOW_READING)
+        wanted = changed(bench.read(), 9)
 
-    for kind in (0, 8, 16):
-        expect(len(adapter.must(bytes([0x11, kind]))) == 17, "wrong live values")
+        for kind in (0, 8, 16):
+            expect(len(adapter.must(bytes([0x11, kind]))) == 17, "wrong live values")
 
-    wanted = changed(settings, 9 if settings[30] != 9 else 8)
-    expect(
-        adapter.ask(write_command(wanted))[0] == NOT_ALLOWED,
-        "it writes without permission",
-    )
-    bench.allow(ALLOW_WRITING)
-    adapter.must(write_command(wanted))
-    expect(same(bench.controller.stored, wanted), "the controller stored something else")
-    expect(adapter.ask(b"\x13")[0] == BUSY, "it restarts too early")
-    adapter.wait(4)
-    adapter.must(b"\x13")
-    adapter.wait(4)
-    expect(same(bench.read(), wanted), "reading gives something else")
-    bench.check()
-    adapter.close()
+        expect(
+            adapter.ask(bench.write_command(wanted))[0] == NOT_ALLOWED,
+            "it writes without permission",
+        )
+        bench.allow(ALLOW_WRITING)
+        adapter.must(bench.write_command(wanted))
+        expect(same(bench.controller.stored, wanted), "the controller stored other ones")
+        expect(adapter.ask(b"\x13")[0] == BUSY, "it restarts too early")
+        adapter.wait(4)
+        adapter.must(b"\x13")
+        adapter.wait(4)
+        expect(same(bench.read(), wanted), "reading gives something else")
 
     return "read, live values, write and restart are right"
 
 
 def test_gone_while_writing(canable):
-    """The program closes the port at different moments of a write."""
-    bench = Bench(canable)
-    complete = 0
-    delays = (0, 0.005, 0.01, 0.02, 0.05, 0.2)
+    """The program closes the port at different moments of a write.
 
-    for index, delay in enumerate(delays):
-        bench.allow(ALLOW_READING)
-        bench.read()
-        bench.allow(ALLOW_WRITING)
-        before = bench.controller.stored
-        wanted = changed(before, 20 + index)
-        bench.adapter.write(line_of("C", write_command(wanted)))
-        end = time.monotonic() + delay
+    The adapter goes on for 5 seconds, so every write gets finished.
+    """
+    with Bench(canable) as bench:
+        for index, delay in enumerate((0, 0.005, 0.01, 0.02, 0.05, 0.2)):
+            bench.allow(ALLOW_READING)
+            bench.allow(ALLOW_WRITING)
+            wanted = changed(bench.controller.stored, 20 + index)
+            bench.adapter.write(line_of("C", bench.write_command(wanted)))
+            bench.play(delay)
+            bench.adapter.close()
+            bench.play(7)
+            expect(
+                same(bench.controller.stored, wanted),
+                f"closed after {delay} s, and the write is missing or damaged",
+            )
+            bench.open()
 
-        while time.monotonic() < end:
-            bench.player.step(0.001)
+        bench.check()
 
-        bench.adapter.close()
-        end = time.monotonic() + 7
-
-        while time.monotonic() < end:
-            bench.player.step(0.01)
-
-        stored = bench.controller.stored
-        expect(same(stored, wanted) or stored == before, "it stored a part")
-        complete += stored != before
-        bench.open()
-        expect(
-            bench.adapter.ask(b"\x10")[0] == NOT_ALLOWED,
-            "the permission is still there",
-        )
-
-    bench.check()
-    bench.adapter.close()
-
-    return f"{complete} of {len(delays)} writes complete, none in part"
+    return "all 6 writes complete"
 
 
 def test_silent_program(canable):
     """A program that hangs loses its connection and its permission."""
-    bench = Bench(canable)
-    adapter = bench.adapter
-    bench.allow(ALLOW_WRITING)
-    adapter.is_silent = True
-    adapter.reset()
-    begun = time.monotonic()
-    expect(
-        adapter.wait(8, lambda: len(adapter.of("S")) > 0 and not recently(adapter)),
-        "the connection doesn't end",
-    )
-    passed = time.monotonic() - begun
-    adapter.write(line_of("C", b"\x10"))
-    expect(adapter.wait(2, lambda: len(adapter.of("X")) > 0), "it still has a connection")
-    adapter.is_silent = False
-    adapter.connect()
-    expect(adapter.ask(b"\x10")[0] == NOT_ALLOWED, "the permission is still there")
-    bench.check()
-    adapter.close()
+    with Bench(canable) as bench:
+        adapter = bench.adapter
+        bench.allow(ALLOW_WRITING)
+        adapter.is_silent = True
+        adapter.reset()
+        begun = time.monotonic()
+        expect(
+            adapter.wait(9, lambda: time.monotonic() - adapter.status_at > 2),
+            "the connection doesn't end",
+        )
+        passed = adapter.status_at - begun
+        adapter.write(line_of("C", b"\x10"))
+        expect(
+            adapter.wait(2, lambda: len(adapter.of("X")) > 0) and not adapter.of("A"),
+            "it still has a connection",
+        )
+        bench.check()
 
-    return f"ended after about {passed - 2:.0f} s"
-
-
-def recently(adapter):
-    """Whether a status came in the last 2 seconds"""
-    count = len(adapter.of("S"))
-
-    if count != getattr(adapter, "seen", None):
-        adapter.seen, adapter.seen_at = count, time.monotonic()
-
-    return time.monotonic() - adapter.seen_at < 2
+    return f"the last status came after {passed:.0f} s"
 
 
 TESTS = [
@@ -518,20 +549,33 @@ TESTS = [
 ]
 
 
+def run(canable, tests):
+    """Returns how many failed."""
+    failed = 0
+
+    for name, test in tests:
+        try:
+            print(f"ok      {name}: {test(canable)}", flush=True)
+        except Unsafe:
+            raise
+        except Exception as error:  # Also damaged data. The others can still tell something.
+            failed += 1
+            print(f"FAILED  {name}: {error!r}", flush=True)
+
+    return failed
+
+
 def main():
     canable = Canable(find_port())
-    failed = 0
 
     try:
         canable.open()
         expect_empty_bus(canable)
-
-        for name, test in TESTS:
-            try:
-                print(f"ok      {name}: {test(canable)}", flush=True)
-            except (Failed, OSError) as error:
-                failed += 1
-                print(f"FAILED  {name}: {error}", flush=True)
+        canable.close()
+        expect_silent_bus()
+        failed = run(canable, TESTS)
+    except (Unsafe, Failed) as error:
+        sys.exit(f"STOPPED: {error}. Check that H and L only go to the CANable.")
     finally:
         with contextlib.suppress(OSError):
             canable.close()
