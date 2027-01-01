@@ -3,6 +3,9 @@
 // The whole firmware on a computer: src/main.cpp with the CAN code, an imitated CAN bus
 // with the controller of a Metacycle, and a phone in place of the Bluetooth library.
 
+#include <deque>
+#include <string>
+
 // PlatformIO doesn't build src/ for tests. Both files have their own now().
 #define now canNow
 #include "../../src/can_bus.cpp"
@@ -37,6 +40,44 @@ bool PairingGuard::deleteBonds() {
     phone.client = 0;
 
     return true;
+}
+
+// What is at the other end of the USB cable
+struct FakeComputer {
+    // A program has the port open.
+    bool isOpen = true;
+    std::deque<char> input;
+    std::string output;
+    // Nobody reads.
+    bool stuck = false;
+    size_t unread = 0;
+    // Something was written without room for it, and lost.
+    bool overflowed = false;
+};
+
+inline FakeComputer computer;
+
+void UsbSerial::begin() {}
+bool UsbSerial::connected() const { return computer.isOpen; }
+int UsbSerial::read() {
+    if (computer.input.empty()) {
+        return -1;
+    }
+
+    const auto byte = static_cast<uint8_t>(computer.input.front());
+    computer.input.pop_front();
+
+    return byte;
+}
+size_t UsbSerial::room() const { return kSize - computer.unread; }
+void UsbSerial::write(const char *data, size_t size) {
+    if (!computer.isOpen) {
+        return;
+    }
+
+    computer.overflowed = computer.overflowed || size > room();
+    computer.output.append(data, size);
+    computer.unread += computer.stuck ? size : 0;
 }
 
 void BleLink::begin() { framesWanted_ = true; }

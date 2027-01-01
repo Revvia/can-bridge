@@ -31,7 +31,7 @@ std::string line(char kind, const Bytes &content) {
 }
 
 void type(const std::string &text) {
-    Serial.input.insert(Serial.input.end(), text.begin(), text.end());
+    computer.input.insert(computer.input.end(), text.begin(), text.end());
 }
 
 void run(uint32_t ms) {
@@ -44,7 +44,7 @@ void run(uint32_t ms) {
 
 std::string output() {
     std::string text;
-    text.swap(Serial.output);
+    text.swap(computer.output);
 
     return text;
 }
@@ -155,12 +155,10 @@ void setUp() {
         started = true;
     }
 
+    computer = FakeComputer();
     // Everybody left.
     type("\rC\r" + line('B', {}));
     phone = FakePhone();
-    Serial.stuck = false;
-    Serial.unread = 0;
-    Serial.overflowed = false;
     hardware.traffic = true;
     hardware.busKbit = 250;
     controller = FakeController();
@@ -172,7 +170,7 @@ void setUp() {
     output();
 }
 
-void tearDown() { TEST_ASSERT_FALSE(Serial.overflowed); }
+void tearDown() { TEST_ASSERT_FALSE(computer.overflowed); }
 
 void the_first_one_uses_it() {
     phone.client = 7;
@@ -268,9 +266,9 @@ void a_flood_does_not_hold_it_up() {
 
     type(flood);
     loop();
-    TEST_ASSERT_GREATER_THAN(30000, Serial.input.size());
-    TEST_ASSERT_LESS_THAN(40000, Serial.input.size());
-    Serial.input.clear();
+    TEST_ASSERT_GREATER_THAN(30000, computer.input.size());
+    TEST_ASSERT_LESS_THAN(40000, computer.input.size());
+    computer.input.clear();
 }
 
 void records() {
@@ -325,16 +323,16 @@ void reads_and_writes_settings() {
 void a_program_that_does_not_read() {
     greet();
     ask({0x03, 0});
-    Serial.stuck = true;
+    computer.stuck = true;
 
     for (int i = 0; i < 10; i++) {
         type(line('C', {0x01}));
         keepAlive(1000);
     }
 
-    TEST_ASSERT_LESS_OR_EQUAL(Serial.txSize, Serial.unread);
-    Serial.stuck = false;
-    Serial.unread = 0;
+    TEST_ASSERT_LESS_OR_EQUAL(UsbSerial::kSize, computer.unread);
+    computer.stuck = false;
+    computer.unread = 0;
     output();
     keepAlive(1000);
     TEST_ASSERT_TRUE(linesOf('F', output()).size() > 0);
@@ -398,10 +396,10 @@ void slcan_tells_about_problems() {
     run(20);
     TEST_ASSERT_NOT_EQUAL(std::string::npos, output().find("F00\r"));
     // Nobody reads for longer than the memory lasts.
-    Serial.stuck = true;
+    computer.stuck = true;
     run(8000);
-    Serial.stuck = false;
-    Serial.unread = 0;
+    computer.stuck = false;
+    computer.unread = 0;
     output();
     type("F\r");
     run(100);
@@ -448,14 +446,14 @@ void slcan_has_times() {
 void slcan_notices_that_nobody_reads() {
     type("O\r");
     run(4000);
-    Serial.stuck = true;
+    computer.stuck = true;
     run(4000);
     TEST_ASSERT_LESS_THAN(kSlcanPatienceUs, now() - slcan.roomAtUs);
     run(3000);
     TEST_ASSERT_GREATER_THAN(kSlcanPatienceUs, now() - slcan.roomAtUs);
     // It was only slow.
-    Serial.stuck = false;
-    Serial.unread = 0;
+    computer.stuck = false;
+    computer.unread = 0;
     run(100);
     TEST_ASSERT_LESS_THAN(1000000, now() - slcan.roomAtUs);
 }
@@ -506,6 +504,18 @@ void slcan_ignores_an_old_filter() {
     phone.client = 0;
     run(500);
     TEST_ASSERT_GREATER_THAN(100, count(output(), 't'));
+}
+
+void nobody_has_the_port() {
+    type("O\r");
+    run(100);
+    output();
+    computer.isOpen = false;
+    run(6000);
+    TEST_ASSERT_EQUAL_STRING("", output().c_str());
+    computer.isOpen = true;
+    run(100);
+    TEST_ASSERT_GREATER_THAN(10, count(output(), 't'));
 }
 
 // Only for a terminal
@@ -566,6 +576,7 @@ int main() {
     RUN_TEST(slcan_notices_that_nobody_reads);
     RUN_TEST(slcan_next_to_bluetooth);
     RUN_TEST(slcan_ignores_an_old_filter);
+    RUN_TEST(nobody_has_the_port);
     RUN_TEST(tells_the_number_of_the_connection);
     RUN_TEST(only_one_program_has_the_port);
     return UNITY_END();

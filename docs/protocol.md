@@ -77,10 +77,13 @@ still there is `!KAFF9`.
 - Ignore lines with a wrong checksum and letters that you don't know. The adapter does that,
   too, so a damaged command gets no answer.
 - When the computer reads too slowly, frames are lost and counted, as over Bluetooth.
-- Every ESP32-S3 has the USB IDs `303A:1001`. Only the answer to hello shows that it is this
-  adapter.
-- Opening the port can restart the adapter, depending on the system and the program. Say hello
-  again every half second until the answer comes.
+- The port is called "Revvia CAN Bridge", and has the USB IDs `303A:4001`. Other devices with
+  an Espressif chip can have the same IDs, so only the answer to hello shows that it is this
+  adapter. While it waits for a new firmware, it is "USB JTAG/serial debug unit" with
+  `303A:1001`, as with a firmware before 2.1.
+- **Turn on DTR,** or nothing arrives. Most programs do that when they open the port.
+- Opening the port doesn't restart the adapter. After it was plugged in, it can take a moment, so
+  say hello again every half second until the answer comes.
 
 ### Bluetooth and USB together
 

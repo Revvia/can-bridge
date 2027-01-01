@@ -161,8 +161,8 @@ USB doesn't say when a program is gone. After 5 seconds of silence, the adapter 
 connection and what it allowed. Programs for other CAN adapters (slcan) can only listen: the
 adapter refuses every frame that they want to send.
 
-Opening the serial port may restart the adapter on some systems. See
-[the moment of switching on](#the-moment-of-switching-on) for what that means for the bus.
+No program can restart the adapter over USB, by opening the port or with signals. For a new
+firmware, somebody has to hold the button on the side.
 
 ## Untested
 

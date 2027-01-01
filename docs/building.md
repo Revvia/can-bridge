@@ -87,7 +87,8 @@ CAN base and start again at step 5. This always works, also after an installatio
 interrupted, because the download mode is built into the chip.
 
 The long name in step 7 fits every board with this kind of chip, which is why no other one
-may be connected. Other USB devices can't be chosen by mistake.
+may be connected. The adapter only has it in download mode. Otherwise it is called "Revvia CAN
+Bridge", and can't be installed on. Other USB devices can't be chosen by mistake.
 
 ## Installing again
 
@@ -132,6 +133,8 @@ The [tests at the desk](bench-tests.md) check everything else.
   `test/test_nimble` runs it together with the library's own code for connections, pairing
   and stored bonds.
 - `src/ble_link`: the Bluetooth service
+- `src/usb_serial`: the serial port on USB-C, with its name and IDs. `test/test_usb_serial` runs
+  it with an imitated USB library.
 - `src/main.cpp`: connects everything. `test/test_main` runs it with an imitated controller.
 - `tools/ble2candump.py`: converts a saved Bluetooth recording
 - `tools/pretend_controller.py`: plays a controller through a USB CAN adapter, for tests at a

@@ -24,6 +24,7 @@
 #include "status.h"
 #include "transmit_gate.h"
 #include "usb_link.h"
+#include "usb_serial.h"
 #include "version.h"
 
 namespace {
@@ -45,6 +46,7 @@ CanBus can(ring);
 FrameStream stream(ring);
 TransmitGate gate;
 BleLink ble;
+UsbSerial serial;
 
 class : public UsbPort {
 public:
@@ -52,11 +54,9 @@ public:
     // not hold up the rest.
     int budget = 0;
 
-    int read() override { return budget-- > 0 ? Serial.read() : -1; }
-    size_t room() override { return Serial.availableForWrite(); }
-    void write(const char *data, size_t size) override {
-        Serial.write(data, size);
-    }
+    int read() override { return budget-- > 0 ? serial.read() : -1; }
+    size_t room() override { return serial.room(); }
+    void write(const char *data, size_t size) override { serial.write(data, size); }
 } usbPort;
 
 UsbLink usb(usbPort);
@@ -423,7 +423,7 @@ bool executeSlcan(const SlcanCommand &command, char (&answer)[8]) {
 
 // Also for some answers after it
 bool hasRoomForLine() {
-    return Serial.availableForWrite() >= static_cast<int>(3 * kSlcanLineSize);
+    return serial.room() >= 3 * kSlcanLineSize;
 }
 
 void handleUsb(uint64_t nowUs) {
@@ -445,8 +445,8 @@ void handleUsb(uint64_t nowUs) {
 
         // Without room, nobody reads it.
         if (hasRoomForLine()) {
-            Serial.print(answer);
-            Serial.write(done ? kSlcanOk : kSlcanFailed);
+            serial.write(answer, strlen(answer));
+            serial.write(done ? &kSlcanOk : &kSlcanFailed, 1);
         }
     }
 
@@ -461,7 +461,7 @@ void printConnection() {
     const uint16_t connection = ble.connection();
 
     // Other programs don't expect this.
-    if (connection == shown || slcan.open || usb.client() != 0 || !Serial ||
+    if (connection == shown || slcan.open || usb.client() != 0 || !serial.connected() ||
         !hasRoomForLine()) {
         return;
     }
@@ -469,7 +469,10 @@ void printConnection() {
     shown = connection;
 
     if (connection != PairingGuard::kNoLink) {
-        Serial.printf("# Bluetooth connection %u\r\n", connection);
+        char line[40];
+        const int size =
+            snprintf(line, sizeof(line), "# Bluetooth connection %u\r\n", connection);
+        serial.write(line, size);
     }
 }
 
@@ -495,7 +498,7 @@ void printFrames(uint64_t nowUs) {
         }
 
         char line[kSlcanLineSize];
-        Serial.write(line, formatSlcan(frame, slcan.withTime, line));
+        serial.write(line, formatSlcan(frame, slcan.withTime, line));
     }
 }
 
@@ -514,7 +517,7 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
     }
 
     const bool isRead =
-        slcan.open && Serial && nowUs - slcan.roomAtUs < kSlcanPatienceUs;
+        slcan.open && serial.connected() && nowUs - slcan.roomAtUs < kSlcanPatienceUs;
     led.setConnected(client != 0 || isRead);
     // Already while the button is held, to show that it was long enough
     led.setPairing(button.heldLong() || ble.pairingOpen());
@@ -592,10 +595,7 @@ void setup() {
     CanBus::parkTransmitPin();
     pinMode(board::kButton, INPUT_PULLUP);
     neopixelWrite(board::kLed, 0, 0, 0);
-    Serial.setTxBufferSize(4096);
-    Serial.setRxBufferSize(1024);
-    Serial.setTxTimeoutMs(0);
-    Serial.begin();
+    serial.begin();
     can.begin();
     ble.begin();
     enableLoopWDT();

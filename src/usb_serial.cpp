@@ -1,0 +1,94 @@
+#include "usb_serial.h"
+
+#include <USB.h>
+#include <USBCDC.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/stream_buffer.h>
+#include <freertos/task.h>
+#include <tusb.h>
+
+#include <algorithm>
+
+namespace {
+
+// Espressif's vendor ID, with the product ID of any serial port that is made with TinyUSB.
+// Revvia has the same ones in src/services/usb-bridge.ts.
+constexpr uint16_t kVendor = 0x303A;
+constexpr uint16_t kProduct = 0x4001;
+constexpr size_t kPacket = 64;
+// When the computer takes nothing, look again after this.
+constexpr TickType_t kPatience = pdMS_TO_TICKS(5);
+
+StreamBufferHandle_t waiting = nullptr;
+TaskHandle_t task = nullptr;
+
+// Its constructor needs the one of USB, so it must not run before that.
+USBCDC &device() {
+    static USBCDC cdc;
+
+    return cdc;
+}
+
+void onSent(void *, esp_event_base_t, int32_t, void *) { xTaskNotifyGive(task); }
+
+void run(void *self) {
+    for (;;) {
+        static_cast<UsbSerial *>(self)->passOn();
+    }
+}
+
+}  // namespace
+
+void UsbSerial::begin() {
+    waiting = xStreamBufferCreate(kSize, 1);
+    // More important than loop(), less than CAN
+    xTaskCreatePinnedToCore(run, "usb", 3072, this, 5, &task, 1);
+
+    device().setRxBufferSize(1024);
+    // Otherwise a program could restart the adapter by opening the port, also on a vehicle.
+    device().enableReboot(false);
+    device().onEvent(ARDUINO_USB_CDC_TX_EVENT, onSent);
+    device().begin();
+
+    USB.VID(kVendor);
+    USB.PID(kProduct);
+    USB.manufacturerName("Revvia");
+    USB.productName("Revvia CAN Bridge");
+    // Only a serial port. As a device with several parts, Windows would show the name of
+    // the part, which the library chooses.
+    USB.usbClass(TUSB_CLASS_CDC);
+    USB.usbSubClass(CDC_COMM_SUBCLASS_ABSTRACT_CONTROL_MODEL);
+    USB.usbProtocol(0);
+    USB.begin();
+}
+
+bool UsbSerial::connected() const { return tud_cdc_connected(); }
+
+int UsbSerial::read() { return device().read(); }
+
+size_t UsbSerial::room() const { return xStreamBufferSpacesAvailable(waiting); }
+
+void UsbSerial::write(const char *data, size_t size) {
+    if (connected()) {
+        xStreamBufferSend(waiting, data, size, 0);
+    }
+}
+
+void UsbSerial::passOn() {
+    uint8_t packet[kPacket];
+    const size_t size =
+        xStreamBufferReceive(waiting, packet, sizeof(packet), portMAX_DELAY);
+    size_t sent = 0;
+
+    // What is left when the program is gone is thrown away.
+    while (sent < size && connected()) {
+        // The library would wait forever for more room than this.
+        const size_t room = std::max(device().availableForWrite(), 0);
+        const size_t written = device().write(packet + sent, std::min(room, size - sent));
+        sent += written;
+
+        if (written == 0) {
+            ulTaskNotifyTake(pdTRUE, kPatience);
+        }
+    }
+}

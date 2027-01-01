@@ -44,7 +44,7 @@ detail was checked. The others have not been done yet. With version 2.0, only pa
 
 Connect the adapter to the computer with a normal, uncut data cable, on the bus of test 13. Close everything else that uses its serial port.
 
-24. **Open it:** in Chrome or Edge, choose "USB CAN Adapter as serial port" on Revvia's Capture page and start. The light becomes steady blue or flickers green. If it goes dark for a moment first, the adapter restarted: write down the system.
+24. **Open it:** in Chrome or Edge, choose "USB CAN Adapter as serial port" on Revvia's Capture page and start. In the list, it is called "Revvia CAN Bridge". The light becomes steady blue or flickers green, and doesn't go dark for a moment first, which would be a restart.
 25. **Record** as in test 15, also with unplugging.
 26. **One at a time:** connect a paired phone during this. Revvia on the phone says that the adapter is in use. Stop on the computer: the phone can connect.
 27. **Close the tab without stopping.** After at most 5 seconds, the light goes back to the slow pulse.
