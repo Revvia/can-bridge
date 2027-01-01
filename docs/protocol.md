@@ -207,8 +207,8 @@ After the pause, it is the same as in [a packet with frames](#frames). For examp
 `14 00 02 23 01 AA BB` sends the standard ID `123` with the data `AA BB`.
 
 One command has up to 20 frames and 244 bytes. That is 20 standard frames with 8 bytes, or 17
-extended ones. Write it at once. With an MTU below 247, that is a long write, which most systems do by
-themselves.
+extended ones. Over Bluetooth, a command must fit into one write, which is the MTU minus 3: the
+adapter takes no long writes. Most systems have an MTU of 247 or more. With a smaller one, use several commands.
 
 - **What the adapter took, it sends**, also when the connection ends before that, or after
   `06 00`. So a message of several frames isn't cut in the middle.
