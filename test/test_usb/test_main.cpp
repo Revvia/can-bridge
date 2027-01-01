@@ -2,7 +2,9 @@
 
 #include <deque>
 #include <string>
+#include <vector>
 
+#include "crc16.h"
 #include "slcan.h"
 #include "usb_link.h"
 #include "version.h"
@@ -160,11 +162,16 @@ void keeps_a_command_that_is_one_byte_too_long() {
     Fixture f;
     f.connect();
     const std::string zeros(2 * (kMaxCommandSize + 1), '0');
-    f.type("!C" + zeros + "2416\r");
+    std::vector<uint8_t> message(1 + kMaxCommandSize + 1);
+    message[0] = 'C';
+    const uint16_t sum = crc16(message.data(), message.size());
+    char checksum[6];
+    snprintf(checksum, sizeof(checksum), "%02X%02X\r", sum & 0xff, sum >> 8);
+    f.type("!C" + zeros + checksum);
     ClientLink::RawCommand command;
     TEST_ASSERT_TRUE(f.usb.takeCommand(command));
     TEST_ASSERT_EQUAL(kMaxCommandSize + 1, command.length);
-    f.type("!C00" + zeros + "2416\r");
+    f.type("!C00" + zeros + checksum);
     TEST_ASSERT_FALSE(f.usb.takeCommand(command));
 }
 

@@ -3,15 +3,13 @@
 
 usage: tools/desk_test.py
 
-Needs Linux, the adapter with version 2.2 or later, and a CANable 2 with its serial
+Needs Linux, the adapter with version 3 or later, and a CANable 2 with its serial
 (slcan) firmware. Connect both to this computer, and only their H and L with each other.
-NEVER USE THIS ON A VEHICLE: it fills the bus, and writes settings. It plays the
-controller itself. It listens first and stops when anything is there. It only writes after
-the adapter read the settings that it made up for this run, and only sends other frames
-after the adapter heard one that it made up.
+NEVER USE THIS ON A VEHICLE, or with anything else that is connected: it fills the bus, and
+sends frames that could mean something. It listens first and stops when anything is there. It
+only sends after the adapter heard random data that it made up.
 
-No phone may be connected, and nothing else may use the two: not Revvia, and not
-pretend_controller.py.
+No phone may be connected, and nothing else may use the two.
 
 It can't test the light, the buttons, Bluetooth, and what Revvia shows.
 """
@@ -30,29 +28,16 @@ import time
 import tty
 from pathlib import Path
 
-from pretend_controller import (
-    IGNORED,
-    SETTINGS,
-    Canable,
-    Controller,
-    Player,
-    crc16,
-    expect_empty_bus,
-    find_port,
-)
+from canable import Canable, crc16, expect_empty_bus, find_port
 
 ADAPTER = "/dev/serial/by-id/usb-Revvia_Revvia_CAN_Bridge_*"
 NAME = "Revvia CAN Bridge"
-ALLOW_READING = bytes([6, 2, 0])
-ALLOW_WRITING = bytes([6, 1, 60])
+LISTEN = bytes([6, 0])
+ALLOW_SENDING = bytes([6, 1])
 BITRATE = 250
-NOT_ALLOWED = 6
-NOT_PROVEN = 7
 BUSY = 4
-
-
-# Settings that mean nothing here. Random ones show whose settings these are.
-MADE_UP = range(20, 28)
+NOT_ALLOWED = 6
+NOT_SENT = 14
 
 
 class Failed(Exception):
@@ -615,16 +600,16 @@ def test_odd_input(_):
 
         adapter.connect()
 
-        # Without 06, so nothing can be allowed, and not 10 to 13
-        for first in [*range(6), *range(7, 16), 255]:
-            for size in (1, 2, 3, 10, 125, 200):
+        # Without 06, so nothing can be sent
+        for first in [*range(6), *range(7, 256)]:
+            for size in (1, 2, 3, 10, 244):
                 # It would clear the count of frames, but not their numbers. Until the adapter
                 # starts again, Revvia would say at each recording that frames are missing.
                 if (first, size) == (0x05, 1):
                     continue
 
                 adapter.write(line_of("C", bytes([first] + [0] * (size - 1))))
-                adapter.wait(0.01)
+                adapter.wait(0.002)
 
         for at in range(0, len(random_bytes), 500):
             adapter.write(random_bytes[at : at + 500])
@@ -646,163 +631,142 @@ def test_odd_input(_):
     return f"{len(lines)} lines, nearly all commands, and {len(random_bytes)} random bytes"
 
 
-class Bench:
-    """The adapter, and a controller on the bus that answers meanwhile"""
+def frames_command(frames):
+    """Each is a pause in ms, a letter as in slcan, the ID and the data (or a length)."""
+    command = b"\x14"
 
-    def __init__(self, canable):
+    for pause, letter, frame_id, data in frames:
+        flags = {"t": 0, "T": 0x80, "r": 0x40, "R": 0xC0}[letter]
+        is_remote = letter in "rR"
+        flags |= data if is_remote else len(data)
+        command += bytes([pause, flags]) + frame_id.to_bytes(4 if letter in "TR" else 2, "little")
+        command += b"" if is_remote else data
+
+    return command
+
+
+def many_frames(start, pause=0):
+    """As many standard frames as fit in one command, numbered from here"""
+    return [(pause, "t", 0x100 + i, (start + i).to_bytes(8, "big")) for i in range(20)]
+
+
+def as_lines(frames):
+    return [
+        letter.encode()
+        + (b"%08X" if letter in "TR" else b"%03X") % frame_id
+        + (b"%d" % data if letter in "rR" else b"%d" % len(data) + data.hex().upper().encode())
+        for _, letter, frame_id, data in frames
+    ]
+
+
+def start_sending(canable, adapter):
+    """Allows it after the adapter heard what only the CANable can have sent."""
+    data = os.urandom(8)
+    canable.close()
+    canable.open()
+    canable.lines(0.1)
+    adapter.connect()
+    adapter.must(LISTEN)
+    adapter.must(b"\x02" + BITRATE.to_bytes(2, "little"))
+    adapter.must(b"\x03\x00")
+    adapter.reset()
+    canable.send(0x7EF, data)
+    adapter.wait(0.5)
+
+    if set(adapter.frames()) != {(0x7EF, data)}:
+        raise Unsafe("the adapter doesn't hear the CANable, or not only that")
+
+    # Now somebody confirms it, so the repeating ends.
+    adapter.must(ALLOW_SENDING)
+    adapter.wait(0.3)
+    adapter.reset()
+    canable.lines(0.1)
+
+
+def test_commands_to_send(canable):
+    """Any frame, in order, with pauses, and the answer says what was sent."""
+    odd = [
+        (0, "t", 0, b""),
+        (0, "T", 0x1FFFFFFF, bytes(range(8))),
+        (30, "r", 0x7FF, 8),
+        (0, "R", 0x12345, 2),
+        (200, "t", 0x3FF, b"\xaa\xbb"),
+    ]
+
+    with Adapter(adapter_path()) as adapter:
+        adapter.connect()
+        expect(adapter.ask(frames_command(odd))[0] == NOT_ALLOWED, "it sends at once")
+        start_sending(canable, adapter)
+        begun = time.monotonic()
+        expect(adapter.must(frames_command(odd)) == bytes([5]), "a wrong number was sent")
+        expect(0.22 < time.monotonic() - begun < 0.5, "the pauses are wrong")
+        heard = heard_by(canable, adapter, 1, len(odd))
+        expect(heard == as_lines(odd), f"{heard} arrived")
+        # It sees its own ones, and what the other one says after them.
+        canable.send(0x321, b"\x07")
+        adapter.wait(0.3)
+        own = [(i, b"" if x in "rR" else data) for _, x, i, data in odd]
+        expect(adapter.frames() == [*own, (0x321, b"\x07")], "it recorded something else")
+
+        # As fast as possible
+        rounds = 100
+        heard = []
+        begun = time.monotonic()
+
+        for at in range(rounds):
+            expect(adapter.must(frames_command(many_frames(20 * at))) == b"\x14", "not all sent")
+            heard += frame_lines(canable.lines(0))
+
+        passed = time.monotonic() - begun
+        heard += heard_by(canable, adapter, 2, 20 * rounds - len(heard))
+        expected = [x for at in range(rounds) for x in as_lines(many_frames(20 * at))]
+        expect(heard == expected, f"{len(heard)} of {20 * rounds}, or others, arrived")
+
+        # Nobody confirms anything anymore.
+        canable.close()
+        adapter.wait(0.3)
+        begun = time.monotonic()
+        answer = adapter.ask(frames_command(many_frames(0)))
+        expect(answer == (NOT_SENT, b"\0"), f"{answer} although nobody was there")
+        expect(time.monotonic() - begun < 1, "it gives up too late")
         canable.open()
-        self.said = []
-        self.controller = Controller(self.said.append)
-        settings = bytearray(SETTINGS)
+        expect(not heard_by(canable, adapter, 1, 1), "it sent later what it gave up")
+        adapter.must(frames_command(many_frames(0)))
+        adapter.must(LISTEN)
+        expect(adapter.ask(frames_command(odd))[0] == NOT_ALLOWED, "it still sends")
 
-        for at in MADE_UP:
-            settings[at] = 1 + os.urandom(1)[0] % 255
+    return f"{20 * rounds} frames in order, {20 * rounds / passed:.0f} each second"
 
-        self.controller.stored = self.controller.shown = bytes(settings)
-        self.player = Player(canable, self.controller)
-        self.played_at = time.monotonic()
-        self.longest_pause = 0
-        self.adapter = None
 
-    def __enter__(self):
-        self.open()
+def test_gone_while_sending(canable):
+    """The program closes the port at different moments. Everything that began is sent."""
+    for index, delay in enumerate((0.005, 0.02, 0.05, 0.1, 0.15)):
+        frames = many_frames(1000 * index, 10)
 
-        return self
+        with Adapter(adapter_path()) as adapter:
+            start_sending(canable, adapter)
+            adapter.write(line_of("C", frames_command(frames)))
+            time.sleep(delay)
 
-    def __exit__(self, _, error, __):
-        self.adapter.close()
+            # Another connection ends this one at once.
+            if index % 2:
+                adapter.write(b"\r" + line_of("H", b"next"))
 
-        # A busy computer answers too late for the adapter.
-        if error:
-            print(f"        The controller got {self.said[-3:]}.", flush=True)
-            print(f"        Its longest pause was {self.longest_pause:.2f} s.", flush=True)
-
-    def open(self):
-        self.adapter = Adapter(adapter_path(), self.step)
-
-        try:
-            self.adapter.connect()
-        except Exception:
-            self.adapter.close()
-            raise
-
-    def step(self, seconds):
-        now = time.monotonic()
-        self.longest_pause = max(self.longest_pause, now - self.played_at)
-        self.played_at = now
-        self.player.step(seconds)
-
-    def play(self, seconds):
-        end = time.monotonic() + seconds
+        end = time.monotonic() + 1
+        heard = []
 
         while time.monotonic() < end:
-            self.step(0.001)
+            heard += frame_lines(canable.lines(0.05))
 
-    def allow(self, command):
-        for _ in range(15):
-            result, _ = self.adapter.ask(command)
+        expect(heard == as_lines(frames), f"{len(heard)} of 20 after {delay} s")
 
-            if result == 0:
-                return
-
-            expect(result == NOT_PROVEN, f"result {result} for allowing")
-            self.adapter.wait(0.5)
-
-        raise Failed("it doesn't hear the bus")
-
-    def read(self):
-        """Fails for good unless these are the settings of the played controller."""
-        settings = self.adapter.must(b"\x10")
-
-        if settings != self.controller.shown:
-            raise Unsafe("these settings are from somewhere else, or damaged")
-
-        self.check()
-
-        return settings
-
-    def write_command(self, settings):
-        """Only this makes one, so nothing is written before read() agreed."""
-        self.read()
-
-        return b"\x12" + settings + crc16(settings).to_bytes(2, "little")
-
-    def check(self):
-        bad = [x for x in self.said if "!!!" in x]
-
-        if bad:
-            raise Unsafe(f"the controller got: {bad}")
-
-
-def changed(settings, value):
-    """Other pole pairs, a value that means nothing here"""
-    settings = bytearray(settings)
-    settings[30] = value
-
-    return bytes(settings)
-
-
-def same(one, other):
-    """Apart from what the controller ignores in a write"""
-    return all(a == b for i, (a, b) in enumerate(zip(one, other)) if i not in IGNORED)
-
-
-def test_settings(canable):
-    with Bench(canable) as bench:
-        adapter = bench.adapter
-        expect(adapter.ask(b"\x10")[0] == NOT_ALLOWED, "it reads without permission")
-        bench.allow(ALLOW_READING)
-        wanted = changed(bench.read(), 9)
-
-        for kind in (0, 8, 16):
-            expect(len(adapter.must(bytes([0x11, kind]))) == 17, "wrong live values")
-
-        expect(
-            adapter.ask(bench.write_command(wanted))[0] == NOT_ALLOWED,
-            "it writes without permission",
-        )
-        bench.allow(ALLOW_WRITING)
-        adapter.must(bench.write_command(wanted))
-        expect(same(bench.controller.stored, wanted), "the controller stored other ones")
-        expect(adapter.ask(b"\x13")[0] == BUSY, "it restarts too early")
-        adapter.wait(4)
-        adapter.must(b"\x13")
-        adapter.wait(4)
-        expect(same(bench.read(), wanted), "reading gives something else")
-
-    return "read, live values, write and restart are right"
-
-
-def test_gone_while_writing(canable):
-    """The program closes the port at different moments of a write.
-
-    The adapter goes on for 5 seconds, so every write gets finished.
-    """
-    with Bench(canable) as bench:
-        for index, delay in enumerate((0, 0.005, 0.01, 0.02, 0.05, 0.2)):
-            bench.allow(ALLOW_READING)
-            bench.allow(ALLOW_WRITING)
-            wanted = changed(bench.controller.stored, 20 + index)
-            bench.adapter.write(line_of("C", bench.write_command(wanted)))
-            bench.play(delay)
-            bench.adapter.close()
-            bench.play(7)
-            expect(
-                same(bench.controller.stored, wanted),
-                f"closed after {delay} s, and the write is missing or damaged",
-            )
-            bench.open()
-
-        bench.check()
-
-    return "all 6 writes complete"
+    return "all 5 times complete"
 
 
 def test_silent_program(canable):
     """A program that hangs loses its connection and its permission."""
-    with Bench(canable) as bench:
-        adapter = bench.adapter
-        bench.allow(ALLOW_WRITING)
+    with Adapter(adapter_path()) as adapter:
+        start_sending(canable, adapter)
         adapter.is_silent = True
         adapter.reset()
         begun = time.monotonic()
@@ -811,12 +775,12 @@ def test_silent_program(canable):
             "the connection doesn't end",
         )
         passed = adapter.status_at - begun
-        adapter.write(line_of("C", b"\x10"))
+        adapter.write(line_of("C", frames_command(many_frames(0))))
         expect(
             adapter.wait(2, lambda: len(adapter.of("X")) > 0) and not adapter.of("A"),
             "it still has a connection",
         )
-        bench.check()
+        expect(not heard_by(canable, adapter, 0.5, 1), "it still sends")
 
     return f"the last status came after {passed:.0f} s"
 
@@ -831,8 +795,8 @@ TESTS = [
     ("Sending of another program", test_sending),
     ("Port closed while sending", test_closing_while_sending),
     ("Odd input", test_odd_input),
-    ("Settings", test_settings),
-    ("Port closed while writing", test_gone_while_writing),
+    ("Sending with commands", test_commands_to_send),
+    ("Port closed while sending with a command", test_gone_while_sending),
     ("A program that hangs", test_silent_program),
 ]
 

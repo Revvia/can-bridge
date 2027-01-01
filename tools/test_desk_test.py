@@ -50,12 +50,21 @@ class MessageTest(unittest.TestCase):
             (1, 2, 4, 5, 6),
         )
 
-    def test_compares_what_a_write_changes(self):
-        other = bytearray(desk.SETTINGS)
-        other[desk.IGNORED[0]] ^= 1
-        self.assertTrue(desk.same(desk.SETTINGS, other))
-        other[30] ^= 1
-        self.assertFalse(desk.same(desk.SETTINGS, other))
+    def test_writes_frames_to_send(self):
+        frames = [
+            (0, "t", 0x123, b"\xaa\xbb"),
+            (5, "T", 0x1FFFFFFF, b""),
+            (255, "r", 0x7FF, 8),
+            (0, "R", 0x12345, 2),
+        ]
+        self.assertEqual(
+            desk.frames_command(frames).hex(),
+            "14" + "00022301aabb" + "0580ffffff1f" + "ff48ff07" + "00c245230100",
+        )
+        self.assertEqual(
+            desk.as_lines(frames), [b"t1232AABB", b"T1FFFFFFF0", b"r7FF8", b"R000123452"]
+        )
+        self.assertEqual(len(desk.frames_command(desk.many_frames(0))), 241)
 
 
 class NumberedFramesTest(unittest.TestCase):
@@ -73,8 +82,10 @@ class FakeCanable:
     def open(self):
         pass
 
-    def read(self, seconds):
-        time.sleep(seconds)
+    def close(self):
+        pass
+
+    def lines(self, _):
         return []
 
     def send(self, *_):
@@ -111,56 +122,27 @@ class SilentBusTest(unittest.TestCase):
             self.check(7, 8)
 
 
-class VehicleTest(unittest.TestCase):
-    """The adapter is connected to a real controller by mistake."""
+class WrongBusTest(unittest.TestCase):
+    """The adapter is connected to something else by mistake."""
 
-    def setUp(self):
-        self.asked = []
-        self.settings = desk.SETTINGS
-        test = self
+    def test_sends_nothing(self):
+        for heard in ([], [(0x100, b"")], [(0x7EF, bytes(8))]):
+            adapter = mock.MagicMock()
+            adapter.__enter__.return_value = adapter
+            adapter.ask.return_value = (desk.NOT_ALLOWED, b"")
+            adapter.frames.return_value = heard
+            tests = (desk.test_commands_to_send, desk.test_gone_while_sending)
 
-        class OnVehicle:
-            def connect(self):
-                pass
+            for test in (*tests, desk.test_silent_program):
+                with (
+                    mock.patch.object(desk, "Adapter", return_value=adapter),
+                    mock.patch.object(desk, "adapter_path"),
+                    self.assertRaises(desk.Unsafe),
+                ):
+                    desk.run(FakeCanable(), [("", test)])
 
-            def close(self):
-                pass
-
-            def wait(self, *_):
-                pass
-
-            def write(self, data):
-                test.asked.append(data)
-
-            def ask(self, command, _=7):
-                test.asked.append(command)
-                is_first = len(test.asked) == 1 and command == b"\x10"
-
-                return (desk.NOT_ALLOWED if is_first else 0), b""
-
-            def must(self, command, _=7):
-                self.ask(command)
-
-                return test.settings
-
-        patches = [
-            mock.patch.object(desk, "Adapter", lambda *_: OnVehicle()),
-            mock.patch.object(desk, "adapter_path", lambda: ""),
-        ]
-
-        for patch in patches:
-            patch.start()
-            self.addCleanup(patch.stop)
-
-    def test_writes_nothing(self):
-        for test in (desk.test_settings, desk.test_gone_while_writing):
-            self.asked.clear()
-
-            with self.assertRaises(desk.Unsafe):
-                desk.run(FakeCanable(), [("", test)])
-
-            self.assertIn(b"\x10", self.asked)
-            self.assertEqual([x for x in self.asked if len(x) > 3], [])
+            self.assertNotIn(mock.call(desk.ALLOW_SENDING), adapter.must.mock_calls)
+            adapter.write.assert_not_called()
 
 
 class AdapterTest(unittest.TestCase):
