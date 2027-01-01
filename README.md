@@ -16,6 +16,9 @@ The bus can be in a motorcycle, a scooter, a go-kart, a machine or something hom
 1,000 kbit/s, and no CAN FD. [Revvia](https://revvia.github.io/) is one program for it: it records any bus,
 and reads and changes the settings of Votol motor controllers.
 
+**[The website](https://revvia.github.io/can-bridge/)** shows how to build and use it, compares it
+with other adapters, and has examples for your own program.
+
 **This is version 3. It is new, and [much is still untested](docs/safety.md#untested).**
 
 ## The important warnings

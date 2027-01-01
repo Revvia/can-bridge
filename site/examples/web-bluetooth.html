@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CAN Bridge: Web Bluetooth example</title>
+<style>
+    :root { color-scheme: light dark; }
+    body { font: 1rem/1.5 system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }
+    button, input, select { font: inherit; padding: 0.3rem 0.6rem; }
+    p { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+    pre { min-height: 16rem; overflow: auto; }
+</style>
+<h1>CAN Bridge: Web Bluetooth example</h1>
+<p>
+    <label>Bit rate
+        <select id="bitrate">
+            <option>10</option>
+            <option>20</option>
+            <option>50</option>
+            <option value="83">83.3</option>
+            <option>100</option>
+            <option>125</option>
+            <option selected>250</option>
+            <option>500</option>
+            <option>1000</option>
+        </select> kbit/s</label>
+    <button id="connect">Connect and listen</button>
+    <button id="disconnect" disabled>Disconnect</button>
+</p>
+<p>
+    <label>Frame <input id="frame" value="123#AABB" size="26"></label>
+    <button id="send" disabled>Send it</button>
+</p>
+<p>Disconnect before you close this page. Otherwise, sending can stay on.</p>
+<p id="status" role="status">Not connected</p>
+<p id="error" role="alert"></p>
+<pre id="log"></pre>
+<script type="module">
+    // Needs a page on https or localhost, and Chrome or Edge. Pairing: hold the large
+    // button of the adapter for 3 seconds until the light blinks in cyan.
+    const SERVICE = '66672b05-00fb-4821-8b46-04de55caecf4';
+    const STATUS = 'a7cbf861-3ae6-41d6-9f03-8ccd1135b6b8';
+    const FRAMES = '2ec34966-91c5-486c-bf1b-13dad0a9e9ac';
+    const COMMAND = 'cfb37bcc-2fe4-41b6-89f0-cfcaa285dec1';
+    const $ = (id) => document.getElementById(id);
+    const hex = (number, digits) => number.toString(16).toUpperCase().padStart(digits, '0');
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const lines = [];
+    let gatt;
+    let commands;
+    let waiting;
+
+    function show(...more) {
+        lines.push(...more);
+        lines.splice(0, lines.length - 1000);
+        $('log').textContent = lines.join('\n');
+    }
+
+    // Write one command, and wait for its answer before the next.
+    async function command(...bytes) {
+        const answer = new Promise((resolve, reject) => {
+            waiting = { resolve, reject };
+        });
+        const timer = setTimeout(waiting.reject, 10000, new Error('No answer'));
+
+        try {
+            const [view] = await Promise.all([answer, commands.writeValueWithResponse(Uint8Array.from(bytes))]);
+
+            if (view.getUint8(0) !== (bytes[0] | 0x80) || view.getUint8(1) !== 0) {
+                throw new Error(`Command ${hex(bytes[0], 2)}: result ${view.getUint8(1)}`);
+            }
+
+            return view;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    // Chrome on Linux says nothing after connecting again, unless this stops first.
+    async function notify(characteristic, listener) {
+        characteristic.addEventListener('characteristicvaluechanged', listener);
+        await characteristic.stopNotifications();
+        await characteristic.startNotifications();
+    }
+
+    function parseFrames(packet) {
+        if (packet.getUint8(0) !== 0xc3) {
+            throw new Error('Unknown format of the frames');
+        }
+
+        const frames = [];
+        let time = Number(packet.getBigUint64(15, true));
+        let at = 23;
+
+        for (let i = 0; i < packet.getUint8(1); i++) {
+            time += packet.getUint16(at, true);
+            const bits = packet.getUint8(at + 2);
+            const extended = Boolean(bits & 0x80);
+            const id = extended ? packet.getUint32(at + 3, true) : packet.getUint16(at + 3, true);
+            const size = bits & 0x40 ? 0 : Math.min(bits & 0x0f, 8);
+            at += extended ? 7 : 5;
+            const data = Array.from({ length: size }, (_, n) => packet.getUint8(at + n));
+            at += size;
+            frames.push({ time, id, extended, remote: Boolean(bits & 0x40), sent: Boolean(bits & 0x20), data });
+        }
+
+        return frames;
+    }
+
+    function onStatus({ target }) {
+        const status = target.value;
+        $('status').textContent =
+            `${status.getUint8(3) ? 'Takes part in the bus' : 'Only listens'}, ` +
+            `${status.getUint16(4, true)} kbit/s, ${status.getUint32(10, true)} frames received, ` +
+            `${status.getUint32(18, true)} bus errors`;
+    }
+
+    async function connect() {
+        const device = await navigator.bluetooth.requestDevice({
+            filters: [{ name: 'Revvia CAN Bridge' }],
+            optionalServices: [SERVICE],
+        });
+        device.addEventListener('gattserverdisconnected', () => {
+            $('status').textContent = 'Disconnected';
+            waiting?.reject(new Error('The connection ended'));
+            showButtons(false);
+        });
+        gatt = device.gatt;
+        const server = await gatt.connect();
+        const service = await server.getPrimaryService(SERVICE);
+        const status = await service.getCharacteristic(STATUS);
+
+        // Reading first makes the browser pair. Until that is done, the answer is empty.
+        for (let tries = 0; (await status.readValue()).byteLength === 0; tries++) {
+            if (tries === 40) {
+                throw new Error('Not paired. Hold the large button for 3 seconds, and try again.');
+            }
+
+            await wait(500);
+        }
+
+        commands = await service.getCharacteristic(COMMAND);
+        await notify(commands, ({ target }) => waiting?.resolve(target.value));
+        await notify(status, onStatus);
+        const frames = await service.getCharacteristic(FRAMES);
+        await notify(frames, ({ target }) => {
+            show(...parseFrames(target.value).map(({ time, id, extended, remote, sent, data }) => {
+                const text = remote ? 'R' : data.map((byte) => hex(byte, 2)).join('');
+
+                return `${(time / 1e6).toFixed(6)}  ${hex(id, extended ? 8 : 3)}#${text}${sent ? '  (sent)' : ''}`;
+            }));
+        });
+
+        const bitrate = Number($('bitrate').value);
+        await command(0x06, 0x00); // Only listen, also when an earlier connection is still there
+        await command(0x02, bitrate & 0xff, bitrate >> 8);
+        await command(0x07); // All IDs. A filter stays until the adapter starts again.
+        await command(0x03, 0x00); // Start the frames
+    }
+
+    async function disconnect() {
+        // Chrome on Linux can keep the connection, so turn everything off first.
+        try {
+            await command(0x06, 0x00);
+            await command(0x04);
+        } catch {
+            throw new Error('Could not turn everything off. Sending can still be on, so unplug the adapter to be sure.');
+        } finally {
+            gatt.disconnect();
+        }
+    }
+
+    async function send() {
+        const match = /^([0-9a-f]{3}|[0-9a-f]{8})#((?:[0-9a-f]{2}){0,8})$/i.exec($('frame').value.trim());
+
+        if (!match) {
+            throw new Error('Write a frame like 123#AABB or 00000123#AABB');
+        }
+
+        const id = parseInt(match[1], 16);
+        const extended = match[1].length === 8;
+        const data = (match[2].match(/../g) ?? []).map((byte) => parseInt(byte, 16));
+        const idBytes = [id, id >> 8, id >> 16, id >> 24].slice(0, extended ? 4 : 2);
+        await command(0x06, 0x01); // Takes part in the bus from now on
+        await command(0x14, 0, data.length | (extended ? 0x80 : 0), ...idBytes.map((byte) => byte & 0xff), ...data);
+    }
+
+    function showButtons(isConnected) {
+        $('connect').disabled = $('bitrate').disabled = isConnected;
+        $('disconnect').disabled = $('send').disabled = !isConnected;
+    }
+
+    $('connect').addEventListener('click', async () => {
+        $('connect').disabled = true;
+        $('error').textContent = '';
+
+        try {
+            await connect();
+            showButtons(true);
+        } catch (error) {
+            $('error').textContent = error.message;
+            gatt?.disconnect();
+            showButtons(false);
+        }
+    });
+    $('disconnect').addEventListener('click', async () => {
+        $('disconnect').disabled = $('send').disabled = true;
+        $('error').textContent = '';
+
+        try {
+            await disconnect();
+        } catch (error) {
+            $('error').textContent = error.message;
+        }
+    });
+    $('send').addEventListener('click', async () => {
+        $('disconnect').disabled = $('send').disabled = true;
+        $('error').textContent = '';
+
+        try {
+            await send();
+        } catch (error) {
+            $('error').textContent = error.message;
+        }
+
+        $('disconnect').disabled = $('send').disabled = !gatt.connected;
+    });
+</script>
+</html>

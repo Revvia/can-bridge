@@ -41,8 +41,11 @@ a failed read starts pairing in more cases than a failed write. On Linux, Web Bl
 is [not fully supported](https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md).
 There, Chrome [keeps the connection of a paired adapter](https://chromium.googlesource.com/chromium/src/+/main/device/bluetooth/bluez/bluetooth_device_bluez.cc)
 after `device.gatt.disconnect()`. Then sending stays on, and nobody else can use the adapter. So
-before that, write `06 00`, wait for the answer, and write `04`. The adapter is free again when
+before that, write `06 00`, wait for the answer, and write `04`. Closing the page may keep it too, so
+also begin each connection with `06 00`. The adapter is free again when
 the computer disconnects it, when you hold the button for 3 seconds, or when it is unplugged.
+When the same page connects again there, call `stopNotifications()` before `startNotifications()`,
+or no answers arrive.
 With the adapter, only Chrome on Linux and one phone were tried, and pairing worked.
 
 ## USB
@@ -244,6 +247,7 @@ This reads the vehicle identification number (VIN) with UDS, from a control unit
 | 4 | `06 01` | You may send |
 | 5 | `14 00 08 E0 07 03 22 F1 90 00 00 00 00` | The question, `22 F1 90` |
 | 6 | `14 00 08 E0 07 30 00 00 00 00 00 00 00` | After the first frame of the answer, which begins with `10`: send the rest |
+| 7 | `06 00`, `07` | After the whole answer: only listen, and record all IDs again |
 
 In the frames, you see your question with bit `20`, then the first frame from `7E8`, then your
 second message, and then the rest. Wait for the answer to each command before the next one.

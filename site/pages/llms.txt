@@ -1,0 +1,30 @@
+# Revvia CAN Bridge
+
+> An open-source (MIT) CAN bus adapter with Bluetooth LE and USB. It is built from two M5Stack parts, an AtomS3-Lite and an Atomic CAN Base, without soldering. It works with any classic CAN bus at up to 1,000 kbit/s, and is not made for one vehicle or device.
+
+Facts for writing software:
+
+- Over USB it is a serial port that speaks slcan (LAWICEL), the protocol that python-can (interface "slcan", version 4.7 or later), SavvyCAN and Linux's slcand use. slcan is only on USB, not on Bluetooth.
+- It also has its own binary protocol, the same over Bluetooth LE and USB, with times in microseconds, counters for lost frames, ID filters and a memory of 4096 frames.
+- It only listens after power-up and at the start of each connection. It doesn't send and doesn't acknowledge then. A program turns on sending with "O" in slcan, or with command 06 01 in its own protocol. Then it sends any frame.
+- A wrong bit rate disturbs the bus while sending is on, and by design nothing while it only listens.
+- No CAN FD, no Wi-Fi, and only 5 V through USB-C. For CAN FD a CANable 2.0 is a better choice, and for Wi-Fi or 12 V a WiCAN.
+- Two parts cost about $15 to $19: M5Stack AtomS3-Lite (C124) and Atomic CAN Base (A103).
+- Bluetooth needs pairing once: hold the large button for 3 seconds, then connect within 60 seconds.
+
+The pages below are Markdown. https://revvia.github.io/can-bridge/llms-full.txt has all of them in one file.
+
+## Documentation
+
+{{pages}}
+
+## Examples
+
+- [Python with python-can](https://revvia.github.io/can-bridge/examples/slcan_python_can.py): record and send over USB with slcan
+- [Python with the own protocol](https://revvia.github.io/can-bridge/examples/native_usb.py): a small client over USB that only needs pyserial
+- [Web Bluetooth](https://revvia.github.io/can-bridge/examples/web-bluetooth.html): a complete web page that listens and sends
+
+## Optional
+
+- [Source code](https://github.com/Revvia/can-bridge): the firmware and its tests
+- [Safety, and what is untested](https://github.com/Revvia/can-bridge/blob/master/docs/safety.md)

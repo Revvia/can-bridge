@@ -1,6 +1,7 @@
 # Building and installing
 
-This is for building the firmware yourself. To only install it, use
+This is for building the firmware yourself. [The website](https://revvia.github.io/can-bridge/build.html)
+shows how to put the adapter together. To only install the firmware, use
 [Revvia's install page](https://revvia.github.io/adapter). Building needs a computer with
 Python and USB, and only the AtomS3-Lite.
 

@@ -45,7 +45,7 @@ connected. Receiving works as before.
 The adapter sends nothing by itself, and doesn't confirm the frames of others, until a program
 turns sending on. That ends with the connection, and every new one begins with only listening.
 Chrome on Linux [keeps a Bluetooth connection](protocol.md#bluetooth) when a web page only
-disconnects, so sending can stay on.
+disconnects, and maybe also when it is closed, so sending can stay on.
 Frames that the adapter already took still go out, so that no message is cut in the middle.
 
 **It is a general CAN adapter. What is sent is up to the program,** like with every other adapter.
@@ -163,7 +163,7 @@ of the Votol controller in a Sondors Metacycle over Bluetooth.
 
 Not tried with version 3.0: command `14` at other bit rates than 250 kbit/s, and the new bit rates
 of command `02` (10, 20, 50, 83.3 and 100 kbit/s). What is listed below as not tried is also still
-not tried.
+not tried. No version has a result yet at 10, 50, 83.3, 100 or 125 kbit/s.
 
 **Version 2.2 was tried with one vehicle,** a Sondors Metacycle with a Votol controller, on 2027-01-01, with
 Revvia in Chrome on Linux over USB. Recording worked, also after USB was unplugged and plugged in

@@ -1,0 +1,4 @@
+packaging==26.4
+pyserial==3.5
+python-can==4.7.0
+wrapt==2.5.2
