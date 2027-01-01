@@ -186,6 +186,24 @@ void sends_any_frame_when_that_is_allowed() {
     TEST_ASSERT_FALSE(f.drove);
 }
 
+void sends_length_codes_above_8() {
+    Fixture f;
+    hardware.traffic = false;
+    f.can.allowSending(true);
+
+    for (const uint8_t dlc : {8, 9, 15, 1}) {
+        CanFrame frame;
+        frame.dlc = dlc;
+        TEST_ASSERT_TRUE(f.can.send(frame));
+    }
+
+    f.run(20000);
+    TEST_ASSERT_EQUAL(4, hardware.sent.size());
+    TEST_ASSERT_EQUAL(9, hardware.sent[1].data_length_code);
+    TEST_ASSERT_EQUAL(15, hardware.sent[2].data_length_code);
+    TEST_ASSERT_EQUAL(1, hardware.sent[3].data_length_code);
+}
+
 // Frames that nobody confirms are only recorded once somebody does.
 void records_only_what_was_sent() {
     Fixture f;
@@ -374,6 +392,36 @@ void what_was_handed_over_goes_out() {
     f.expectSent(CommandResult::Ok, 20);
     TEST_ASSERT_TRUE(f.can.stats().silent);
     TEST_ASSERT_TRUE(f.can.setBitrate(500));
+}
+
+// Without a client, they have as much time as with one.
+void a_stall_cuts_nothing_after_a_disconnect() {
+    Fixture f;
+    hardware.sendUs = 2000;
+    f.can.allowSending(true);
+    f.sendAll(std::vector<uint8_t>(17, 0));
+    f.run(10000);
+    f.can.allowSending(false);
+    hardware.confirms = false;
+    f.run(150000);
+    TEST_ASSERT_LESS_THAN(17, hardware.sent.size());
+    hardware.sendingSinceUs = hardware.nowUs;
+    hardware.confirms = true;
+    f.run(200000);
+    TEST_ASSERT_EQUAL(17, hardware.sent.size());
+    f.expectSent(CommandResult::Ok, 17);
+    TEST_ASSERT_TRUE(f.can.stats().silent);
+
+    // And when it goes on, that ends, too.
+    f.can.allowSending(true);
+    f.sendAll({0, 0});
+    hardware.confirms = false;
+    f.can.allowSending(false);
+    f.run(250000);
+    SendResult found;
+    TEST_ASSERT_TRUE(f.can.takeSendResult(found));
+    f.run(20000);
+    TEST_ASSERT_TRUE(f.can.stats().silent);
 }
 
 void gives_up_when_nobody_confirms() {
@@ -652,6 +700,7 @@ int main() {
     RUN_TEST(says_that_a_change_is_still_to_come);
     RUN_TEST(nothing_a_client_does_ends_the_silence);
     RUN_TEST(sends_any_frame_when_that_is_allowed);
+    RUN_TEST(sends_length_codes_above_8);
     RUN_TEST(records_only_what_was_sent);
     RUN_TEST(any_frame_goes_on_after_a_bus_off);
     RUN_TEST(sends_all_last_frames);
@@ -661,6 +710,7 @@ int main() {
     RUN_TEST(sends_several_frames_in_order);
     RUN_TEST(waits_between_frames);
     RUN_TEST(what_was_handed_over_goes_out);
+    RUN_TEST(a_stall_cuts_nothing_after_a_disconnect);
     RUN_TEST(gives_up_when_nobody_confirms);
     RUN_TEST(nothing_goes_out_after_a_lost_frame);
     RUN_TEST(sends_nothing_while_the_bit_rate_changes);

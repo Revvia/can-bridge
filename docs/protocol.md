@@ -142,10 +142,10 @@ command and wait for its answer before the next.
 | Bytes | Command |
 | --- | --- |
 | `01` | Version |
-| `02`, bit rate (2 bytes) | Bit rate in kbit/s: 125 (`02 7D 00`), 250 (`02 FA 00`), 500 (`02 F4 01`) or 1000 (`02 E8 03`). 0 (`02 00 00`) finds it. The answer comes at once, and the search then takes up to 9 seconds and needs traffic. The status says when it is over. After a start it is 250. |
+| `02`, bit rate (2 bytes) | Bit rate in kbit/s: 10, 20, 50, 83 (means 83.3), 100, 125, 250, 500 or 1000. For example, `02 F4 01` is 500. 0 (`02 00 00`) finds it when it is 125 or more. The answer comes at once, and the search then takes up to 9 seconds and needs traffic. The status says when it is over. After a start it is 250. |
 | `03`, history (1 byte) | Start the frames. History 0 begins now, 1 begins with the oldest frame in memory. |
 | `04` | Stop the frames. Recording into memory continues. |
-| `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. Until the adapter starts again, Revvia then says for each recording that frames are missing. |
+| `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. Until the adapter starts again, a program can take that for missing frames. |
 | `06`, mode (1 byte) | 0: only listen, as after each connection. 1: you may send. See [sending](#sending). |
 | `07` | Record all IDs. This also ends a filter that was only begun. |
 | `08`, mode (1 byte) | Begin a filter. Mode 0 records only the listed IDs, mode 1 records all except the listed IDs. |
@@ -223,7 +223,27 @@ adapter takes no long writes. Most systems have an MTU of 247 or more. With a sm
 - **To get answers from a device,** start the frames with `03 00` before you send. Your own frames come back with
   bit `20`, in the right place between the others. A [filter](#which-ids-a-filter-records)
   with only the IDs that you need keeps the connection fast. Your own frames always pass it.
+- **Only one command `14` runs at a time.** Another one gets result 4 until the answer to the first, so
+  long pauses in it hold up everything else that you want to send.
 - Sending is off again after `06 00`, when the connection ends, and for each new one.
+
+#### Example: ask a device and get a long answer
+
+This reads the vehicle identification number (VIN) with UDS, from a control unit that listens to
+`7E0` and answers with `7E8`, at 500 kbit/s:
+
+| | Write | |
+| --- | --- | --- |
+| 1 | `02 F4 01` | 500 kbit/s |
+| 2 | `08 00`, `09 00 E8 07 00 00 E8 07 00 00`, `0A 01` | Only `7E8` |
+| 3 | `03 00` | Start the frames |
+| 4 | `06 01` | You may send |
+| 5 | `14 00 08 E0 07 03 22 F1 90 00 00 00 00` | The question, `22 F1 90` |
+| 6 | `14 00 08 E0 07 30 00 00 00 00 00 00 00` | After the first frame of the answer, which begins with `10`: send the rest |
+
+In the frames, you see your question with bit `20`, then the first frame from `7E8`, then your
+second message, and then the rest. Wait for the answer to each command before the next one.
+Nobody tried this example with a real device yet.
 
 ### Features
 

@@ -17,6 +17,8 @@ struct twai_message_t {
     uint32_t identifier;
     uint8_t data_length_code;
     uint8_t data[8];
+    // At the end, because the tests name the values before it only by their order
+    bool dlc_non_comp = false;
 };
 
 struct FakeHardware {
@@ -373,7 +375,8 @@ inline esp_err_t twai_receive(twai_message_t *message, TickType_t wait) {
 inline esp_err_t twai_transmit(const twai_message_t *message, TickType_t) {
     hardware.sendInTime();
 
-    if (hardware.refusesFrames || !hardware.controllerDrivesBus ||
+    if ((message->data_length_code > 8 && !message->dlc_non_comp) ||
+        hardware.refusesFrames || !hardware.controllerDrivesBus ||
         hardware.mode != TWAI_MODE_NORMAL || hardware.busOff ||
         hardware.unconfirmed > hardware.transmitQueue) {
         return ESP_FAIL;

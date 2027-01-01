@@ -232,7 +232,9 @@ CanBus::Mode CanBus::wantedMode(uint64_t nowUs) {
 
     std::lock_guard<std::mutex> guard(mutex_);
     const bool isWaiting = countInDriver_ > 0 || uxQueueMessagesWaiting(outbox_) > 0;
-    const bool isOpen = sendingAllowed_ || (isWaiting && nowUs < lastFramesUntilUs_);
+    // checkSendAll() ends what sendAll() began.
+    const bool isOpen = sendingAllowed_ || sendsAll_ ||
+                        (isWaiting && nowUs < lastFramesUntilUs_);
 
     return isOpen ? Mode::Normal : Mode::Silent;
 }
@@ -317,7 +319,6 @@ bool CanBus::mustPause(const FrameToSend &next) {
     if (countInDriver_ == 0) {
         std::lock_guard<std::mutex> guard(mutex_);
         movedUs_ = nowUs;
-        lastFramesUntilUs_ = nowUs + kLastFramesUs;
     }
 
     return true;
@@ -335,6 +336,8 @@ void CanBus::sendWaiting() {
         message.extd = frame.extended;
         message.rtr = frame.remote;
         message.data_length_code = frame.dlc;
+        // Without this, the driver refuses a length code above 8.
+        message.dlc_non_comp = frame.dlc > 8;
         memcpy(message.data, frame.data, sizeof(frame.data));
 
         if (twai_transmit(&message, 0) == ESP_OK) {

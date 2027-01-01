@@ -117,6 +117,12 @@ void commands_need_their_exact_length() {
     }
 }
 
+void knows_the_bit_rates_of_slcan() {
+    for (const uint8_t kbit : {10, 20, 50, 83, 100, 125, 250}) {
+        expectCommand(CommandResult::Ok, {2, kbit, 0});
+    }
+}
+
 void bad_commands_change_nothing() {
     command.count = 42;
     expectCommand(CommandResult::UnknownCommand, {0});
@@ -124,6 +130,8 @@ void bad_commands_change_nothing() {
     expectCommand(CommandResult::UnknownCommand, {0x81});
     expectCommand(CommandResult::UnknownCommand, {0xff, 1, 2});
     expectCommand(CommandResult::BadValue, {2, 0xfb, 0x00});
+    expectCommand(CommandResult::BadValue, {2, 84, 0});
+
     expectCommand(CommandResult::BadValue, {2, 0x00, 0xfa});
     expectCommand(CommandResult::BadValue, {3, 2});
     expectCommand(CommandResult::BadValue, {6, 2});
@@ -943,6 +951,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(valid_commands);
     RUN_TEST(commands_need_their_exact_length);
+    RUN_TEST(knows_the_bit_rates_of_slcan);
     RUN_TEST(bad_commands_change_nothing);
     RUN_TEST(frames_to_send);
     RUN_TEST(frames_to_send_must_be_whole_and_possible);

@@ -6,7 +6,7 @@ that speaks [its open protocol](docs/protocol.md) or slcan.
 
 - **Record** everything that is on the CAN bus. It can find the bit rate by itself, record
   only chosen IDs, and it counts everything that got lost.
-- **Send any frame** over Bluetooth or USB, also several in a row with exact pauses.
+- **Send any frame** over Bluetooth or USB, also several in a row with pauses between them.
 - **Use it with other CAN programs** over USB, such as python-can, SavvyCAN or Linux's `slcand`,
   [like other USB CAN adapters](docs/protocol.md#with-other-can-programs-slcan).
 - **Only listen** whenever you want. After each start and each new connection, it does that until a program
@@ -147,7 +147,7 @@ of the frames and the status, and how to connect from a web page.
 | Command | What it does | Needs first |
 | --- | --- | --- |
 | `01` | Version, and what this adapter can do | |
-| `02` | Set the bit rate, 125, 250, 500 or 1000 kbit/s, or find it | |
+| `02` | Set the bit rate, 10 to 1000 kbit/s, or find it | |
 | `03`, `04` | Start and stop sending the frames. The adapter remembers the last 4096. | |
 | `05` | Clear the memory and the counters | |
 | `06` | Turn sending on, or only listen | |
