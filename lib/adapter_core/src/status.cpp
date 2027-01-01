@@ -9,7 +9,8 @@ void encodeStatus(const Status &status, uint8_t (&out)[kStatusSize]) {
               (status.mtuTooSmall ? 0x04 : 0) | (status.detecting ? 0x08 : 0) |
               (status.silent ? 0x10 : 0) |
               (status.filterMode != FilterMode::Everything ? 0x20 : 0) |
-              (status.filterMode == FilterMode::AllExceptListed ? 0x40 : 0));
+              (status.filterMode == FilterMode::AllExceptListed ? 0x40 : 0) |
+              (status.inUse ? 0x80 : 0));
     writer.u8(static_cast<uint8_t>(status.bus));
     writer.u8(status.normalMode ? 1 : 0);
     writer.u16(status.bitrateKbit);

@@ -1,10 +1,15 @@
-# Bluetooth protocol
+# Protocol
 
 For programs that talk to the adapter. The [README](../README.md) explains what it does.
-Bytes that are written like `C3` are hexadecimal; other numbers are decimal.
+Bytes that are written like `C3` are hexadecimal; other numbers are decimal. All numbers have
+the lowest byte first.
+
+The same commands, status and frames go over [Bluetooth](#bluetooth) or [USB](#usb).
+
+## Bluetooth
 
 The adapter advertises as "Revvia CAN Bridge" and has one service, which it doesn't advertise.
-One phone can be connected. All numbers have the lowest byte first.
+One phone can be connected.
 
 | | UUID | |
 | --- | --- | --- |
@@ -36,9 +41,73 @@ a failed read starts pairing in more cases than a failed write. On Linux, Web Bl
 is [not fully supported](https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md).
 With the adapter, only Chrome on Linux was tried, and pairing worked.
 
+## USB
+
+Since version 2.1. The USB-C port is a serial port, and every bit rate of it works. There
+is no pairing. Each message is one line:
+
+`!`, a letter, the content in hexadecimal with capital letters, a checksum, and a carriage return
+(`0D`).
+
+The checksum is the CRC-16/XMODEM of the letter and the content's bytes, also in hexadecimal, low
+byte first. The content is the same as over Bluetooth:
+
+| To the adapter | |
+| --- | --- |
+| `H`, 4 bytes of your choice | Hello. Begins a connection, and ends the one before. |
+| `C`, command | [A command](#commands) |
+| `K` | Still there |
+| `B` | Goodbye |
+
+| From the adapter | |
+| --- | --- |
+| `H`, your 4 bytes | The connection began. Ignore everything before this. |
+| `A`, answer | The answer to a command |
+| `S`, status | [The status](#status) |
+| `F`, frames | [A packet with frames](#frames) |
+| `X` | There is no connection. Say hello again. |
+
+For example, hello is `!H01020304461E`, the question for the version is `!C01BE48`, and
+still there is `!KAFF9`.
+
+- **Answer each status with `K`.** USB doesn't tell the adapter when a program is gone. So after
+  5 seconds without a message, the connection ends, and so does everything that it allowed.
+- Begin with a carriage return, which ends half a line from before. The adapter does the same, so
+  ignore empty lines.
+- Ignore lines with a wrong checksum and letters that you don't know. The adapter does that,
+  too, so a damaged command gets no answer.
+- When the computer reads too slowly, frames are lost and counted, as over Bluetooth.
+- Every ESP32-S3 has the USB IDs `303A:1001`. Only the answer to hello shows that it is this
+  adapter.
+- Opening the port can restart the adapter, depending on the system and the program. Say hello
+  again every half second until the answer comes.
+
+### Bluetooth and USB together
+
+**Whoever came first uses the adapter** until its connection ends. The other one still gets the
+status, with bit `80` set, and every command of it gets result 17.
+
+### With other CAN programs (slcan)
+
+Programs for serial CAN adapters, such as `slcand`, python-can and SavvyCAN, can record
+over USB. They use the text commands of the LAWICEL CANUSB:
+
+| Command | |
+| --- | --- |
+| `S4`, `S5`, `S6`, `S8` | 125, 250, 500 or 1000 kbit/s. Not while a phone uses another one. |
+| `O` or `L` | Open. **Both only listen.** |
+| `C` | Close |
+| `Z0`, `Z1` | Without or with times in the frames |
+| `F` | Problems since the last time: `08` frames were lost, `80` bus errors |
+| `V`, `N` | Version and serial number. Every adapter has the same number. |
+
+Everything else, also each command that sends a frame, gets the error byte `07` and does nothing.
+This works while a phone is connected, but not together with a connection that began with hello:
+the one that came last has the port.
+
 ## Commands
 
-Turn on notifications of the command characteristic for the answers. Write one
+Over Bluetooth, turn on notifications of the command characteristic for the answers. Write one
 command and wait for its answer before the next.
 
 | Bytes | Command |
@@ -48,7 +117,7 @@ command and wait for its answer before the next.
 | `03`, history (1 byte) | Start the frames. History 0 begins now, 1 begins with the oldest frame in memory. |
 | `04` | Stop the frames. Recording into memory continues. |
 | `05` | Clear the memory and all counters. The numbers of the frames continue, so there can be a gap. |
-| `06`, mode (1 byte), seconds (1 byte) | What may be sent. Mode 0 with 0 seconds: nothing, the adapter only listens. Mode 2 with 0 seconds: only reading, until this phone disconnects. Mode 1 with 1 to 60 seconds: also writing, for this long. See [allowing to send](#allowing-to-send). |
+| `06`, mode (1 byte), seconds (1 byte) | What may be sent. Mode 0 with 0 seconds: nothing, the adapter only listens. Mode 2 with 0 seconds: only reading, until this connection ends. Mode 1 with 1 to 60 seconds: also writing, for this long. See [allowing to send](#allowing-to-send). |
 | `07` | Record all IDs. This also ends a filter that was only begun. |
 | `08`, mode (1 byte) | Begin a filter. Mode 0 records only the listed IDs, mode 1 records all except the listed IDs. |
 | `09`, type (1 byte), first ID (4 bytes), last ID (4 bytes) | Add a range to the filter that was begun, up to 32. Type 0 is standard, 1 is extended. Both IDs belong to the range. A single ID is a range with the same ID twice. |
@@ -78,7 +147,8 @@ The answer is the first byte of the command with `80` added, then a result:
 | 13 | Another adapter talks to the controller. Only one can do that at a time. After a write, see [below](#commands-for-a-votol-controller). |
 | 14 | The message didn't get onto the bus completely, so the controller did nothing. Or its permission ended before it began. After a write, see [below](#commands-for-a-votol-controller). |
 | 15 | The MTU is too small for the settings |
-| 16 | Too many errors on the bus (bus-off). Nothing is sent anymore until Bluetooth disconnects. |
+| 16 | Too many errors on the bus (bus-off). Nothing is sent anymore until the connection ends. |
+| 17 | Another program uses the adapter, over USB or Bluetooth. See [both together](#bluetooth-and-usb-together). |
 
 A command that isn't ok changes nothing, with two exceptions: after result 9, the
 controller may have done it, and result 8 throws away the filter that was begun. The one
@@ -88,7 +158,7 @@ stays until the next start.
 The answer to a successful version command continues with the firmware version (3 bytes),
 the version of the status format (1), the version of the frame format (1), how many
 frames fit in the memory (2), how many ranges fit in the filter (1) and the features (4):
-`81 00 02 00 00 01 C3 00 10 20 0F 00 00 00` is version 2.0.0, status format 1, frame format
+`81 00 02 01 00 01 C3 00 10 20 0F 00 00 00` is version 2.1.0, status format 1, frame format
 `C3`, 4096 frames, 32 ranges and the features 0 to 3.
 
 ### Allowing to send
@@ -96,14 +166,14 @@ frames fit in the memory (2), how many ranges fit in the filter (1) and the feat
 After a start and after each connection, the adapter only listens. To send, write one of
 these first:
 
-- `06 02 00` for reading: the settings and live values. It stays allowed until this phone
-  disconnects.
+- `06 02 00` for reading: the settings and live values. It stays allowed until this
+  connection ends.
 - `06 01 3C` for writing and restarting too, for 60 seconds. Reading stays allowed after that.
 
 The first one after connecting needs a bus that the adapter hears just now. Otherwise the
 answer is result 7, for example while the vehicle is off. Asking again every second is fine.
 **After too many errors on the bus** (bus-off), the answer to all of this is result 16 until
-Bluetooth disconnects. Tell the user to check the plugs.
+the connection ends. Tell the user to check the plugs.
 
 Write `06 02 00` again as soon as you are done with writing. It ends only that. Byte 43 of
 [the status](#status) says whether writing is still allowed.
@@ -210,7 +280,7 @@ the end. Notifications need an MTU of at least 47, but it can always be read.
 | Offset | Size | |
 | --- | --- | --- |
 | 0 | 1 | Format, 1 |
-| 1 | 1 | Bits: `01` frames are started, `02` something may be sent, at least for reading, `04` the MTU is too small for frames, `08` finding the bit rate, `10` the hardware confirmed listen-only mode when the bus was opened, `20` an ID filter is on, `40` it records all except the listed IDs |
+| 1 | 1 | Bits: `01` frames are started, `02` something may be sent, at least for reading, `04` the MTU is too small for frames, `08` finding the bit rate, `10` the hardware confirmed listen-only mode when the bus was opened, `20` an ID filter is on, `40` it records all except the listed IDs, `80` [another program](#bluetooth-and-usb-together) uses the adapter |
 | 2 | 1 | Bus: 0 closed, 1 running, 2 bus-off |
 | 3 | 1 | Mode: 0 listen-only, 1 normal |
 | 4 | 2 | Bit rate in kbit/s |
@@ -221,7 +291,7 @@ the end. Notifications need an MTU of at least 47, but it can always be read.
 | 14 | 4 | Sent frames |
 | 18 | 4 | Bus errors |
 | 22 | 4 | Frames lost before they were in memory |
-| 26 | 4 | Frames overwritten in memory before Bluetooth could send them |
+| 26 | 4 | Frames overwritten in memory before they could be sent |
 | 30 | 8 | Microseconds since the start |
 | 38 | 1 | Ranges in the ID filter, up to 32. 0 when everything is recorded |
 | 39 | 4 | Frames that the ID filter left out |
@@ -229,8 +299,8 @@ the end. Notifications need an MTU of at least 47, but it can always be read.
 
 ## Frames
 
-Each notification has one packet with up to 255 frames. It needs an MTU of at least
-41. A frame waits at most about 50 ms for others.
+Each notification, or line over USB, has one packet with up to 255 frames. Over Bluetooth, it
+needs an MTU of at least 41. A frame waits at most about 50 ms for others.
 
 | Offset | Size | |
 | --- | --- | --- |

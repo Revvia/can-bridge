@@ -47,23 +47,23 @@ Version 2 sends nothing by itself. It can only send
 live values and restart it. A program can't send a frame of its choice, and there is no
 remote control, no storing of a calibration and no firmware update. It needs all of this:
 
-- a phone that is paired, with an encrypted connection
-- a command from this phone that allows it, in the same connection. It allows reading until
-  Bluetooth disconnects, or also writing and restarting for at most 60 seconds.
+- a phone that is paired, with an encrypted connection, or [a program over USB](#usb)
+- a command from it that allows this, in the same connection. It allows reading until
+  the connection ends, or also writing and restarting for at most 60 seconds.
 - 250 kbit/s, and a bit rate that was just proven right: at least 50 frames without an error
   between them, the last one less than a second ago
-- for writing, that this phone read the settings before
+- for writing, that the same connection read the settings before
 
-It ends when Bluetooth disconnects or another phone connects. After too many errors on the bus
-(bus-off), nothing is sent anymore until Bluetooth disconnects. The task for the CAN bus also
+It ends when the connection ends. After too many errors on the bus
+(bus-off), nothing is sent anymore until then. The task for the CAN bus also
 checks the bit rate and the time by itself.
 
-**Holding the button for 3 seconds only ends it for a moment.** It disconnects the phone, but
-a program on it can connect again and go on. To stop a paired phone for good, hold the button
+**Holding the button for 3 seconds only ends it for a moment.** It disconnects, but
+a program can connect again and go on. To stop a paired phone for good, hold the button
 for 10 seconds, which forgets all of them, or unplug the adapter.
 
 **What it doesn't check is whether settings make sense, or whether the motor stands still.**
-That is what the program on the phone is for. Revvia checks both. Another program on a paired
+That is what the program is for. Revvia checks both. Another program on a paired
 phone or computer could restart the controller while riding.
 
 A few milliseconds after a message, the controller answers. When it doesn't, the adapter
@@ -150,7 +150,24 @@ What remains:
   fails in just that moment can lose it. Then pair once more.
 - When 8 phones are stored, none can pair, not even a known one again. Forget them all first.
 
+## USB
+
+**Whoever has the USB cable needs no pairing:** every program on that computer that may use serial
+ports can read and write settings. It needs the same commands as a phone for that. A
+web page has to ask first. While a phone uses the adapter, a program over USB can only listen,
+and the other way around.
+
+USB doesn't say when a program is gone. After 5 seconds of silence, the adapter ends the
+connection and what it allowed. Programs for other CAN adapters (slcan) can only listen: the
+adapter refuses every frame that they want to send.
+
+Opening the serial port may restart the adapter on some systems. See
+[the moment of switching on](#the-moment-of-switching-on) for what that means for the bus.
+
 ## Untested
+
+**Version 2.1, with the connection over USB, was only tested on a computer,** with an imitated
+controller. What follows is about version 2.0.
 
 **Version 2 was tried with one real controller so far,** the one of a Metacycle, on
 2026-12-31, with Revvia in Chrome on Linux. Every setting that can be read over CAN was the
@@ -178,11 +195,11 @@ doesn't acknowledge frames either. The rest was only tested on a computer:
 - Live values from a real controller
 - What happens on a real controller when a write fails or is interrupted
 - Everything else on the device: the other LED signals, forgetting the phones with the
-  button, frames over USB, watchdog, memory use, running for more than 10 minutes
+  button, watchdog, memory use, running for more than 10 minutes
 - Pairing with nRF Connect, and with Chrome on Android, Windows and macOS. Also that it is
   really refused outside the pairing time, and that known phones reconnect.
 - That Bluetooth connections only get the numbers 0 and 1. The library has room for no
-  others. USB shows the number: `# Bluetooth connection 0`.
+  others. USB shows the number while no program uses it: `# Bluetooth connection 0`.
 - That another phone can connect again after every kind of lost connection, and after
   all phones were forgotten
 - That the adapter sends no error frames at a wrong bit rate. On the Metacycle, it was

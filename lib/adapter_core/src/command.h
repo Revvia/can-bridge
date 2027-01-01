@@ -6,7 +6,7 @@
 #include "id_filter.h"
 #include "settings_block.h"
 
-// Commands from Bluetooth. The first byte is the kind. Every kind has exactly
+// Commands from Bluetooth or USB. The first byte is the kind. Every kind has exactly
 // one valid length.
 enum class CommandKind : uint8_t {
     Version = 0x01,
@@ -61,6 +61,8 @@ enum class CommandResult : uint8_t {
     MtuTooSmall = 15,
     // Too many errors on the bus. Nothing is sent anymore on this connection.
     BusFailed = 16,
+    // Another program uses the adapter, over USB or Bluetooth.
+    InUse = 17,
 };
 
 // What SetMode allows

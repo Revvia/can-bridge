@@ -113,7 +113,8 @@ The [tests at the desk](bench-tests.md) check everything else.
 
 - `lib/adapter_core`: everything that needs no hardware, with tests in `test`
   - `frame_ring.h`, `frame_stream`: the memory and the Bluetooth packets
-  - `candump`, `command`, `status`, `version`: the formats
+  - `command`, `status`, `version`, `slcan`: the formats
+  - `client_link.h`, `usb_link`: what Bluetooth and USB have in common, and USB
   - `id_filter`: which IDs are recorded
   - `bitrate_detector`, `rate_proof.h`: finding the bit rate and being sure of it
   - `pairing`: who may pair and who may use the adapter
@@ -126,13 +127,13 @@ The [tests at the desk](bench-tests.md) check everything else.
   `test/test_nimble` runs it together with the library's own code for connections, pairing
   and stored bonds.
 - `src/ble_link`: the Bluetooth service
-- `src/main.cpp`: connects everything
+- `src/main.cpp`: connects everything. `test/test_main` runs it with an imitated controller.
 - `tools/ble2candump.py`: converts a saved Bluetooth recording
 - `tools/pretend_controller.py`: plays a controller through a USB CAN adapter, for tests at a
   desk
 - `tools/package.py`: builds one file for installing, and refuses it without
   room for two copies, which a later update over Bluetooth needs
-- [protocol.md](protocol.md): everything about the Bluetooth service, for other programs
+- [protocol.md](protocol.md): Bluetooth and USB, for other programs
 - [controller.md](controller.md): what is on the CAN bus
 
 It uses the Arduino core because it has a CAN (TWAI) driver with error counters, works

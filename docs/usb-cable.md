@@ -17,6 +17,12 @@ the CAN base. Red and black stay whole and power the AtomS3-Lite through its USB
 This cable worked on a Metacycle. Make it only after the
 [tests at the desk](bench-tests.md) passed.
 
+**With a computer over USB,** leave the USB-A plug in the vehicle for CAN, and plug a normal
+USB-C cable from the computer into the AtomS3-Lite. That gives power and data. This cable's own
+USB-C plug stays loose. **It has 5 V from the vehicle, so cover it** with tape or a cap, and
+never plug it into the computer. The CAN base keeps the vehicle's CAN wires apart from the
+computer. This wasn't tried yet.
+
 Colors differ. In the cable that was used, data + was blue and ground was brown. The data
 wires can be very thin.
 

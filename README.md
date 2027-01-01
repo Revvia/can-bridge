@@ -1,6 +1,6 @@
 # Revvia CAN Bridge
 
-A small Bluetooth adapter for the CAN bus of a motor controller that you put together
+A small Bluetooth and USB adapter for the CAN bus of a motor controller that you put together
 yourself, in a few minutes and **without soldering**. It works with
 [Revvia](https://revvia.github.io/) and with any program that speaks
 [its open protocol](docs/protocol.md).
@@ -9,7 +9,7 @@ yourself, in a few minutes and **without soldering**. It works with
   only chosen IDs, and it counts everything that got lost.
 - **Read and write the settings of a Votol controller,** and see its live values.
 - **It sends nothing by itself.** For a recording, it only listens. It asks the controller only
-  when a paired phone wants that, for example because you opened the settings in Revvia.
+  when a paired phone or a program over USB wants that, for example because you opened the settings in Revvia.
 
 The vehicle can be anything that has a CAN bus: a motorcycle, a scooter, a go-kart or
 something homemade. Reading and writing settings needs a Votol controller. The Sondors
@@ -59,7 +59,7 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 | --- | --- |
 | **H** of the CAN base | CAN H, also called CAN high or CAN+ |
 | **L** of the CAN base | CAN L, also called CAN low or CAN- |
-| USB-C port | 5 V, for example from a power bank, with a normal, uncut cable |
+| USB-C port | 5 V from a power bank, or a computer that also gets the data, with a normal, uncut cable |
 
 1. **Before the first vehicle, check at a desk that it is
    [really silent](docs/safety.md#is-it-really-silent).**
@@ -92,6 +92,11 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 3. **Connect in Revvia:** "Bluetooth CAN Adapter" on the Capture page for recording, or
    "Bluetooth Adapter" for the settings. Choose "Revvia CAN Bridge".
 
+**Over USB instead:** connect the USB-C port to the computer with a normal data cable. Nothing
+has to be paired. In Revvia, choose "USB CAN Adapter as serial port" on the Capture
+page, or "USB Adapter" for the settings. Other programs can [record as well](docs/recording.md#over-usb).
+Only one can use the adapter at a time: the phone or the computer, whichever came first.
+
 Revvia needs Chrome on Android, or Chrome or Edge on a computer. For recording with another
 app, see [recording without Revvia](docs/recording.md).
 
@@ -101,8 +106,8 @@ app, see [recording without Revvia](docs/recording.md).
 | --- | --- | --- |
 | Slow pulse, 3 seconds | Blue | Waiting for a paired phone |
 | The same, with one blink in the dark part | Blue, green blink | Waiting for a paired phone, and frames arrive |
-| Steady | Blue | A paired phone is connected, the bus is quiet |
-| Fast even flicker, 4 per second | Green | A paired phone is connected, receiving |
+| Steady | Blue | A paired phone or a program over USB is connected, the bus is quiet |
+| Fast even flicker, 4 per second | Green | The same, receiving |
 | Even blinking, once per second | Cyan | A new phone can pair, for up to 60 seconds. Also while the button is held long enough for that. |
 | Steady for 2 seconds | Green | A new phone was paired |
 | Steady for 4 seconds | White | All phones are forgotten |
@@ -124,7 +129,7 @@ This is the large one on top. The small one on the side is reset.
 | Press | |
 | --- | --- |
 | Shorter than 3 seconds | Nothing |
-| 3 to 10 seconds, then release | One new phone can pair, for 60 seconds. Disconnects the phone that is connected. |
+| 3 to 10 seconds, then release | One new phone can pair, for 60 seconds. Disconnects the phone or program that is connected. |
 | 10 seconds | Forgets all phones. White means that none is left. |
 
 ## Commands
@@ -136,7 +141,7 @@ of the frames and the status, and how to connect from a web page.
 | --- | --- | --- |
 | `01` | Version, and what this adapter can do | |
 | `02` | Set the bit rate, 125, 250, 500 or 1000 kbit/s, or find it | |
-| `03`, `04` | Start and stop sending the frames to the phone. The adapter remembers the last 4096. | |
+| `03`, `04` | Start and stop sending the frames. The adapter remembers the last 4096. | |
 | `05` | Clear the memory and the counters | |
 | `06` | Allow reading, allow writing for up to 60 seconds, or end that | |
 | `07` to `0A` | Choose which IDs are recorded | |
@@ -150,7 +155,7 @@ There is no command that sends a frame of your choice.
 ## More
 
 - [Building and installing](docs/building.md), with an overview of the code
-- [The protocol](docs/protocol.md) over Bluetooth
+- [The protocol](docs/protocol.md) over Bluetooth and USB
 - [The messages of the controller](docs/controller.md) on the CAN bus
 - [One cable for power and CAN](docs/usb-cable.md), from a USB cable
 - [Recording without Revvia](docs/recording.md)

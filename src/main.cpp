@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <esp_timer.h>
 
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
@@ -9,7 +10,7 @@
 #include "button.h"
 #include "bytes.h"
 #include "can_bus.h"
-#include "candump.h"
+#include "client_link.h"
 #include "command.h"
 #include "controller_talk.h"
 #include "frame_ring.h"
@@ -18,8 +19,10 @@
 #include "led_events.h"
 #include "led_patterns.h"
 #include "loss_report.h"
+#include "slcan.h"
 #include "status.h"
 #include "transmit_gate.h"
+#include "usb_link.h"
 #include "version.h"
 
 namespace {
@@ -30,15 +33,38 @@ constexpr int kPacketsPerLoop = 3;
 
 using Press = Button::Press;
 
-constexpr Version kVersion = {{2, 0, 0}, kRingCapacity, kFeatures};
+constexpr Version kVersion = {{2, 1, 0}, kRingCapacity, kFeatures};
 
 CanFrame storage[kRingCapacity];
 FrameRing ring(storage, kRingCapacity);
 CanBus can(ring);
 FrameStream stream(ring);
-FrameCursor usbCursor(ring);
 TransmitGate gate;
 BleLink ble;
+
+class : public UsbPort {
+public:
+    int read() override { return Serial.read(); }
+    size_t room() override { return Serial.availableForWrite(); }
+    void write(const char *data, size_t size) override {
+        Serial.write(data, size);
+    }
+} usbPort;
+
+UsbLink usb(usbPort);
+ClientLink *const links[] = {&ble, &usb};
+// The one that may use the adapter, and its client. The other link can have a client
+// that waits.
+ClientLink *active = nullptr;
+uint32_t client = 0;
+
+// Another program on USB that only gets the frames. It changes nothing for the client.
+struct {
+    bool open = false;
+    bool withTime = false;
+    FrameCursor cursor{ring};
+} slcan;
+
 Button button;
 LedPatterns led;
 LedEvents ledEvents;
@@ -53,7 +79,7 @@ void closeGate() {
     applyGate();
 }
 
-CommandResult setPermission(const Command &command, uint32_t client) {
+CommandResult setPermission(const Command &command) {
     if (command.permission == Permission::None) {
         closeGate();
 
@@ -78,7 +104,7 @@ CommandResult setPermission(const Command &command, uint32_t client) {
 }
 
 // Ok means that the answer comes later, from sendControllerAnswer().
-CommandResult askController(const Command &command, uint32_t client) {
+CommandResult askController(const Command &command) {
     const CommandResult allowed = gate.check(command.kind, client, now());
 
     if (allowed != CommandResult::Ok) {
@@ -86,7 +112,7 @@ CommandResult askController(const Command &command, uint32_t client) {
     }
 
     if (command.kind == CommandKind::ReadSettings &&
-        ble.packetSize() < kAnswerStart + kSettingsSize) {
+        active->packetSize() < kAnswerStart + kSettingsSize) {
         return CommandResult::MtuTooSmall;
     }
 
@@ -99,7 +125,7 @@ CommandResult askController(const Command &command, uint32_t client) {
     return can.ask(request) ? CommandResult::Ok : CommandResult::Busy;
 }
 
-CommandResult execute(const Command &command, uint32_t client) {
+CommandResult execute(const Command &command) {
     switch (command.kind) {
         case CommandKind::Version:
             return CommandResult::Ok;
@@ -129,13 +155,13 @@ CommandResult execute(const Command &command, uint32_t client) {
             std::lock_guard<std::mutex> guard(can.mutex());
             stream.reset();
             // It was asked for, so nothing of it is lost.
-            usbCursor.skipToEnd();
-            usbCursor.resetLost();
+            slcan.cursor.skipToEnd();
+            slcan.cursor.resetLost();
 
             return CommandResult::Ok;
         }
         case CommandKind::SetMode:
-            return setPermission(command, client);
+            return setPermission(command);
         case CommandKind::RecordAll:
             filterDraft.cancel();
             can.setFilter(IdFilter());
@@ -163,7 +189,7 @@ CommandResult execute(const Command &command, uint32_t client) {
         case CommandKind::ReadLive:
         case CommandKind::WriteSettings:
         case CommandKind::Restart:
-            return askController(command, client);
+            return askController(command);
     }
 
     return CommandResult::UnknownCommand;
@@ -177,7 +203,7 @@ void sendControllerAnswer() {
     isWaiting = can.takeAnswer(answer) || isWaiting;
 
     // Not for a client that didn't ask
-    if (!isWaiting || answer.client != ble.client()) {
+    if (!isWaiting || active == nullptr || answer.client != active->client()) {
         isWaiting = false;
         return;
     }
@@ -188,27 +214,63 @@ void sendControllerAnswer() {
                  writer);
     memcpy(out + kAnswerStart, answer.data, answer.size);
     // Without a free buffer, the next loop tries again.
-    isWaiting = !ble.answer(out, kAnswerStart + answer.size);
+    isWaiting = !active->answer(out, kAnswerStart + answer.size);
+}
+
+// Whoever came first uses the adapter until the connection ends. Nothing that one client
+// began goes on with the next one. Returns true when somebody came or left.
+bool noticeClients() {
+    static uint32_t known[2] = {};
+    bool changed = false;
+
+    for (size_t i = 0; i < 2; i++) {
+        const uint32_t current = links[i]->client();
+        changed = changed || current != known[i];
+        known[i] = current;
+    }
+
+    if (client != 0 && (known[0] == client || known[1] == client)) {
+        return changed;
+    }
+
+    const size_t first = known[0] != 0 ? 0 : 1;
+
+    if (known[first] == client) {
+        return changed;
+    }
+
+    client = known[first];
+    active = client != 0 ? links[first] : nullptr;
+    closeGate();
+    gate.setClient(client);
+    stream.stop();
+    filterDraft.cancel();
+
+    return true;
 }
 
 // Returns true when there was a command.
-bool handleCommand() {
-    BleLink::RawCommand raw;
+bool handleCommand(ClientLink &link) {
+    ClientLink::RawCommand raw;
 
-    if (!ble.takeCommand(raw)) {
+    if (!link.takeCommand(raw)) {
         return false;
     }
 
     // It came from a client that is gone or not trusted anymore.
-    if (raw.client == 0 || raw.client != ble.client()) {
+    if (raw.client == 0 || raw.client != link.client()) {
         return false;
     }
 
+    // It can have come just now.
+    noticeClients();
     Command command;
     CommandResult result = parseCommand(raw.data, raw.length, command);
 
-    if (result == CommandResult::Ok) {
-        result = execute(command, raw.client);
+    if (raw.client != client) {
+        result = CommandResult::InUse;
+    } else if (result == CommandResult::Ok) {
+        result = execute(command);
 
         if (result == CommandResult::Ok && isForController(command.kind)) {
             return true;
@@ -219,25 +281,26 @@ bool handleCommand() {
     ByteWriter writer(answer);
     encodeAnswer(raw.length > 0 ? raw.data[0] : 0, result, kVersion, writer);
     // It isn't tried again: the program notices that, and can ask again.
-    ble.answer(answer, writer.size());
+    link.answer(answer, writer.size());
 
     return true;
 }
 
 void sendFrames() {
-    static uint8_t packet[BleLink::kMaxPacketSize];
+    static uint8_t packet[ClientLink::kMaxPacketSize];
 
-    for (int i = 0; i < kPacketsPerLoop && ble.wantsFrames(); i++) {
+    for (int i = 0; i < kPacketsPerLoop && active != nullptr && active->wantsFrames();
+         i++) {
         const CanStats stats = can.stats();
         size_t size;
 
         {
             std::lock_guard<std::mutex> guard(can.mutex());
-            size = stream.build(packet, ble.packetSize(), stats.lost,
+            size = stream.build(packet, active->packetSize(), stats.lost,
                                 stats.leftOut, now());
         }
 
-        if (size == 0 || !ble.sendFrames(packet, size)) {
+        if (size == 0 || !active->sendFrames(packet, size)) {
             return;
         }
 
@@ -245,23 +308,114 @@ void sendFrames() {
     }
 }
 
-bool hasRoomForLine() {
-    return Serial.availableForWrite() >= static_cast<int>(kCandumpLineSize);
-}
+// The problems since the last question
+uint8_t slcanFlags(const CanStats &stats) {
+    static LossReport losses;
+    static LossReport errors;
+    uint32_t lost = stats.lost;
 
-// Programs that read candump files skip lines that begin with #. None of them may be
-// longer than kCandumpLineSize.
-const char *filterRemark(FilterMode mode) {
-    switch (mode) {
-        case FilterMode::Everything:
-            return "# ID filter off: everything is recorded\n";
-        case FilterMode::OnlyListed:
-            return "# ID filter on: only the listed IDs are recorded\n";
-        case FilterMode::AllExceptListed:
-            return "# ID filter on: all except the listed IDs are recorded\n";
+    {
+        std::lock_guard<std::mutex> guard(can.mutex());
+        slcan.cursor.catchUp();
+        lost += slcan.cursor.lost();
     }
 
-    return "";
+    const uint8_t flags = (losses.pending(lost) > 0 ? kSlcanLost : 0) |
+                          (errors.pending(stats.busErrors) > 0 ? kSlcanBusError : 0);
+    losses.reported(lost);
+    errors.reported(stats.busErrors);
+
+    return flags;
+}
+
+void openSlcan() {
+    // One that a client left would hide frames.
+    if (client == 0) {
+        can.setFilter(IdFilter());
+    }
+
+    std::lock_guard<std::mutex> guard(can.mutex());
+    slcan.cursor.skipToEnd();
+    slcan.cursor.resetLost();
+    slcan.open = true;
+}
+
+// Whoever uses the adapter already has its bit rate.
+bool setSlcanBitrate(uint16_t kbit, const CanStats &stats) {
+    if (kbit == stats.bitrateKbit && !stats.detecting && !stats.changing) {
+        return true;
+    }
+
+    return client == 0 && can.setBitrate(kbit);
+}
+
+// Writes what the answer has before its end. Returns false when it isn't done.
+bool executeSlcan(const SlcanCommand &command, char (&answer)[8]) {
+    using Kind = SlcanCommand::Kind;
+    const CanStats stats = can.stats();
+    answer[0] = '\0';
+
+    switch (command.kind) {
+        case Kind::Unknown:
+            return false;
+        case Kind::SetBitrate:
+            return !slcan.open && setSlcanBitrate(command.bitrateKbit, stats);
+        case Kind::Open:
+            openSlcan();
+            return true;
+        case Kind::Close:
+            slcan.open = false;
+            return true;
+        case Kind::Version:
+            // The hardware, and the first two numbers of the firmware
+            snprintf(answer, sizeof(answer), "V10%u%u", kVersion.firmware[0],
+                     kVersion.firmware[1]);
+            return true;
+        case Kind::SerialNumber:
+            // Every adapter has the same one.
+            snprintf(answer, sizeof(answer), "NRCB1");
+            return true;
+        case Kind::Flags:
+            snprintf(answer, sizeof(answer), "F%02X", slcanFlags(stats));
+            return true;
+        case Kind::Timestamps:
+            slcan.withTime = command.on;
+            return true;
+    }
+
+    return false;
+}
+
+// Also for some answers after it
+bool hasRoomForLine() {
+    return Serial.availableForWrite() >= static_cast<int>(3 * kSlcanLineSize);
+}
+
+void handleUsb(uint64_t nowUs) {
+    while (const char *line = usb.takeLine(nowUs)) {
+        const SlcanCommand command = parseSlcan(line);
+
+        if (command.kind != SlcanCommand::Kind::Unknown) {
+            // Another program has the port now.
+            usb.forget();
+            noticeClients();
+        } else if (usb.client() != 0) {
+            continue;
+        }
+
+        char answer[8];
+        const bool done = executeSlcan(command, answer);
+
+        // Without room, nobody reads it.
+        if (hasRoomForLine()) {
+            Serial.print(answer);
+            Serial.write(done ? kSlcanOk : kSlcanFailed);
+        }
+    }
+
+    if (usb.client() != 0) {
+        slcan.open = false;
+    }
 }
 
 // Not yet seen on a device: the library must only use the numbers 0 and 1.
@@ -269,67 +423,38 @@ void printConnection() {
     static uint16_t shown = PairingGuard::kNoLink;
     const uint16_t connection = ble.connection();
 
-    if (connection == shown || !Serial || !hasRoomForLine()) {
+    // Other programs don't expect this.
+    if (connection == shown || slcan.open || usb.client() != 0 || !Serial ||
+        !hasRoomForLine()) {
         return;
     }
 
     shown = connection;
 
     if (connection != PairingGuard::kNoLink) {
-        Serial.printf("# Bluetooth connection %u\n", connection);
+        Serial.printf("# Bluetooth connection %u\r\n", connection);
     }
 }
 
-// Writes to USB only when a computer reads it and only what fits, so that this
-// never waits.
-void printFrames(const CanStats &stats) {
-    static LossReport lossReport;
-    static FilterMode filterMode = FilterMode::Everything;
-    const uint32_t lost = usbCursor.lost() + stats.lost;
-
-    if (!Serial) {
-        std::lock_guard<std::mutex> guard(can.mutex());
-        usbCursor.skipToEnd();
-        lossReport.reported(lost);
-        filterMode = FilterMode::Everything;
-        return;
-    }
-
-    const uint32_t newLost = lossReport.pending(lost);
-
-    if (newLost > 0 && hasRoomForLine()) {
-        Serial.printf("# lost %lu frames\n",
-                      static_cast<unsigned long>(newLost));
-        lossReport.reported(lost);
-    }
-
-    while (hasRoomForLine()) {
+// Writes only what fits, so that this never waits.
+void printFrames() {
+    while (slcan.open && hasRoomForLine()) {
         CanFrame frame;
 
         {
             std::lock_guard<std::mutex> guard(can.mutex());
-            usbCursor.catchUp();
+            slcan.cursor.catchUp();
 
-            if (usbCursor.position() == usbCursor.end()) {
+            if (slcan.cursor.position() == slcan.cursor.end()) {
                 return;
             }
 
-            frame = ring.at(usbCursor.position());
-
-            if (frame.filterMode == filterMode) {
-                usbCursor.advance(1);
-            }
+            frame = ring.at(slcan.cursor.position());
+            slcan.cursor.advance(1);
         }
 
-        // The frame itself comes in the next round.
-        if (frame.filterMode != filterMode) {
-            filterMode = frame.filterMode;
-            Serial.print(filterRemark(filterMode));
-            continue;
-        }
-
-        char line[kCandumpLineSize];
-        Serial.write(line, formatCandump(frame, line));
+        char line[kSlcanLineSize];
+        Serial.write(line, formatSlcan(frame, slcan.withTime, line));
     }
 }
 
@@ -347,7 +472,7 @@ void updateLed(const CanStats &stats, uint64_t nowUs) {
         led.paired(nowUs);
     }
 
-    led.setConnected(ble.client() != 0);
+    led.setConnected(client != 0 || (slcan.open && Serial));
     // Already while the button is held, to show that it was long enough
     led.setPairing(button.heldLong() || ble.pairingOpen());
     led.setMayWrite(gate.mayWrite(nowUs));
@@ -368,8 +493,6 @@ void publishStatus(const CanStats &stats, uint64_t nowUs) {
     status.streaming = stream.active();
     status.maySend = gate.mayRead();
     status.secondsToWrite = gate.secondsToWrite(nowUs);
-    status.mtuTooSmall =
-        ble.client() != 0 && ble.packetSize() < FrameStream::kMinPacketSize;
     status.detecting = stats.detecting;
     status.silent = stats.silent;
     status.bus = stats.state;
@@ -387,9 +510,15 @@ void publishStatus(const CanStats &stats, uint64_t nowUs) {
     status.filterMode = stats.filterMode;
     status.filterSize = stats.filterSize;
     status.leftOut = stats.leftOut;
-    uint8_t out[kStatusSize];
-    encodeStatus(status, out);
-    ble.publishStatus(out);
+
+    for (ClientLink *link : links) {
+        status.mtuTooSmall =
+            link->client() != 0 && link->packetSize() < FrameStream::kMinPacketSize;
+        status.inUse = client != 0 && link != active;
+        uint8_t out[kStatusSize];
+        encodeStatus(status, out);
+        link->publishStatus(out);
+    }
 }
 
 void handleButton(uint64_t nowUs) {
@@ -398,10 +527,12 @@ void handleButton(uint64_t nowUs) {
             return;
         case Press::Long:
             closeGate();
+            usb.disconnect();
             ble.openPairing();
             return;
         case Press::VeryLong:
             closeGate();
+            usb.disconnect();
 
             // That can take a while, so nowUs is too old for the LED.
             if (ble.deleteBonds()) {
@@ -412,24 +543,6 @@ void handleButton(uint64_t nowUs) {
     }
 }
 
-// Nothing that one client began goes on with the next one. Returns true for a new one.
-bool noticeOtherClient() {
-    static uint32_t lastClient = 0;
-    const uint32_t client = ble.client();
-
-    if (client == lastClient) {
-        return false;
-    }
-
-    lastClient = client;
-    closeGate();
-    gate.setClient(client);
-    stream.stop();
-    filterDraft.cancel();
-
-    return true;
-}
-
 }  // namespace
 
 void setup() {
@@ -437,6 +550,7 @@ void setup() {
     pinMode(board::kButton, INPUT_PULLUP);
     neopixelWrite(board::kLed, 0, 0, 0);
     Serial.setTxBufferSize(4096);
+    Serial.setRxBufferSize(1024);
     Serial.setTxTimeoutMs(0);
     Serial.begin();
     can.begin();
@@ -451,15 +565,19 @@ void loop() {
 
     ble.update();
 
+    handleUsb(nowUs);
+
     // The status must not say what the last client did.
-    if (noticeOtherClient()) {
+    if (noticeClients()) {
         statusAtUs = nowUs;
     }
 
     handleButton(nowUs);
 
-    if (handleCommand()) {
-        statusAtUs = nowUs;
+    for (ClientLink *link : links) {
+        if (handleCommand(*link)) {
+            statusAtUs = nowUs;
+        }
     }
 
     sendControllerAnswer();
@@ -474,7 +592,7 @@ void loop() {
 
     sendFrames();
     printConnection();
-    printFrames(stats);
+    printFrames();
     updateLed(stats, nowUs);
 
     // After a command it waits a moment for the new bit rate, so that it isn't old.

@@ -3,7 +3,6 @@
 #include <cstring>
 #include <initializer_list>
 
-#include "candump.h"
 #include "frame_stream.h"
 
 namespace {
@@ -310,30 +309,6 @@ void packet_has_the_documented_bytes() {
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, f.out, sizeof(expected));
 }
 
-void candump_lines() {
-    char line[kCandumpLineSize];
-    size_t size = formatCandump(makeFrame(1000001, 0x3f, 2), line);
-    TEST_ASSERT_EQUAL_STRING("(0000000001.000001) can0 03F#0102\n", line);
-    TEST_ASSERT_EQUAL(strlen(line), size);
-    formatCandump(makeFrame(0, 0x3ff, 0), line);
-    TEST_ASSERT_EQUAL_STRING("(0000000000.000000) can0 3FF#\n", line);
-    CanFrame frame = makeFrame(0x100000000ULL, 0x1f, 4);
-    frame.extended = true;
-    frame.remote = true;
-    formatCandump(frame, line);
-    TEST_ASSERT_EQUAL_STRING("(0000004294.967296) can0 0000001F#R4\n", line);
-    frame.dlc = 15;
-    formatCandump(frame, line);
-    TEST_ASSERT_EQUAL_STRING("(0000004294.967296) can0 0000001F#R8_F\n", line);
-    // The longest line there can be
-    frame = makeFrame(4294967295999999ULL, 0x1fffffff, 15);
-    frame.extended = true;
-    size = formatCandump(frame, line);
-    TEST_ASSERT_EQUAL_STRING(
-        "(4294967295.999999) can0 1FFFFFFF#0102030405060708_F\n", line);
-    TEST_ASSERT_LESS_THAN(kCandumpLineSize, size);
-}
-
 int main() {
     UNITY_BEGIN();
     RUN_TEST(ring_keeps_the_newest_frames);
@@ -352,6 +327,5 @@ int main() {
     RUN_TEST(a_packet_has_at_most_255_frames);
     RUN_TEST(another_filter_begins_a_new_packet);
     RUN_TEST(packet_has_the_documented_bytes);
-    RUN_TEST(candump_lines);
     return UNITY_END();
 }

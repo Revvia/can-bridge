@@ -1,0 +1,445 @@
+#include <unity.h>
+
+#include <algorithm>
+#include <initializer_list>
+#include <string>
+
+#include "device.h"
+
+// What a program on the other end of the USB cable does. Everything runs in one
+// process, as on the device, so setUp() ends what the last test began.
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+std::string line(char kind, const Bytes &content) {
+    Bytes message = {static_cast<uint8_t>(kind)};
+    message.insert(message.end(), content.begin(), content.end());
+    const uint16_t sum = crc16(message.data(), message.size());
+    message.push_back(sum & 0xff);
+    message.push_back(sum >> 8);
+    std::string text = {'!', kind};
+
+    for (size_t i = 1; i < message.size(); i++) {
+        char hex[3];
+        snprintf(hex, sizeof(hex), "%02X", message[i]);
+        text += hex;
+    }
+
+    return text + "\r";
+}
+
+void type(const std::string &text) {
+    Serial.input.insert(Serial.input.end(), text.begin(), text.end());
+}
+
+void run(uint32_t ms) {
+    const uint64_t end = hardware.nowUs + ms * 1000ULL;
+
+    while (hardware.nowUs < end) {
+        loop();
+    }
+}
+
+std::string output() {
+    std::string text;
+    text.swap(Serial.output);
+
+    return text;
+}
+
+// The content of the lines of this kind, and only those
+std::vector<Bytes> linesOf(char kind, const std::string &text) {
+    std::vector<Bytes> found;
+    size_t start = 0;
+
+    while (start < text.size()) {
+        const size_t end = text.find('\r', start);
+
+        if (end == std::string::npos) {
+            break;
+        }
+
+        const std::string one = text.substr(start, end - start);
+        start = end + 1;
+
+        if (one.size() < 6 || one[0] != '!' || one[1] != kind) {
+            continue;
+        }
+
+        Bytes content;
+
+        for (size_t i = 2; i + 4 < one.size(); i += 2) {
+            content.push_back(std::stoi(one.substr(i, 2), nullptr, 16));
+        }
+
+        TEST_ASSERT_EQUAL_STRING(line(kind, content).c_str(), (one + "\r").c_str());
+        found.push_back(content);
+    }
+
+    return found;
+}
+
+void greet() {
+    type("\r" + line('H', {1, 2, 3, 4}));
+    run(10);
+    TEST_ASSERT_EQUAL(1, linesOf('H', output()).size());
+}
+
+// The answers over USB to one command
+std::vector<Bytes> ask(const Bytes &command, uint32_t ms = 20) {
+    output();
+    type(line('C', command));
+    run(ms);
+
+    return linesOf('A', output());
+}
+
+void expectAnswer(const Bytes &expected, const std::vector<Bytes> &answers) {
+    TEST_ASSERT_EQUAL(1, answers.size());
+    TEST_ASSERT_EQUAL(expected.size(), answers[0].size());
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected.data(), answers[0].data(), expected.size());
+}
+
+void expectPhoneAnswer(const Bytes &command, const Bytes &expected) {
+    ClientLink::RawCommand raw = {};
+    raw.client = phone.client;
+    raw.length = command.size();
+    memcpy(raw.data, command.data(), command.size());
+    phone.answers.clear();
+    phone.commands.push_back(raw);
+    run(20);
+    expectAnswer(expected, phone.answers);
+}
+
+void keepAlive(uint32_t ms) {
+    for (uint32_t i = 0; i < ms; i += 1000) {
+        type(line('K', {}));
+        run(1000);
+    }
+}
+
+void allow(const Bytes &permission) {
+    keepAlive(4000);  // The bit rate has to be proven.
+    Bytes answer = {0x86, 0};
+    expectAnswer(answer, ask(permission));
+}
+
+Bytes settingsOf(const uint8_t *block) {
+    return Bytes(block + kBlockStart, block + kBlockStart + kSettingsSize);
+}
+
+size_t count(const std::string &text, char wanted) {
+    return std::count(text.begin(), text.end(), wanted);
+}
+
+}  // namespace
+
+void setUp() {
+    static bool started = false;
+
+    if (!started) {
+        startDevice();
+        started = true;
+    }
+
+    // Everybody left.
+    type("\rC\r" + line('B', {}));
+    phone = FakePhone();
+    Serial.stuck = false;
+    Serial.unread = 0;
+    Serial.overflowed = false;
+    hardware.traffic = true;
+    hardware.busKbit = 250;
+    controller = FakeController();
+    run(100);
+    can.setFilter(IdFilter());
+    can.setBitrate(250);
+    run(1000);
+    hardware.sent.clear();
+    output();
+}
+
+void tearDown() { TEST_ASSERT_FALSE(Serial.overflowed); }
+
+void the_first_one_uses_it() {
+    phone.client = 7;
+    run(10);
+    greet();
+    expectAnswer({0x83, 17}, ask({0x03, 0}));
+    expectPhoneAnswer({0x04}, {0x84, 0});
+    run(1100);
+    TEST_ASSERT_EQUAL_HEX8(0x00, phone.status[1] & 0x80);
+    const auto status = linesOf('S', output());
+    TEST_ASSERT_EQUAL_HEX8(0x80, status.back()[1] & 0x80);
+
+    // When it leaves, the other one can use it.
+    phone.client = 0;
+    run(10);
+    expectAnswer({0x84, 0}, ask({0x04}));
+    phone.client = 8;
+    expectPhoneAnswer({0x04}, {0x84, 17});
+    run(1100);
+    TEST_ASSERT_EQUAL_HEX8(0x80, phone.status[1] & 0x80);
+}
+
+// Both can come between two rounds of the loop.
+void a_command_right_after_hello() {
+    type("\r" + line('H', {1, 2, 3, 4}) + line('C', {0x04}) + line('C', {0x05}));
+    run(20);
+    const std::string text = output();
+    TEST_ASSERT_EQUAL(1, linesOf('H', text).size());
+    TEST_ASSERT_EQUAL(2, linesOf('A', text).size());
+}
+
+void nothing_goes_on_with_the_next_client() {
+    greet();
+    allow({0x06, 2, 0});
+    ask({0x03, 0});
+    type(line('B', {}));
+    run(10);
+    TEST_ASSERT_FALSE(gate.mayRead());
+    TEST_ASSERT_FALSE(stream.active());
+    greet();
+    expectAnswer({0x90, 6}, ask({0x10}));
+    // Also without a goodbye
+    allow({0x06, 2, 0});
+    greet();
+    expectAnswer({0x90, 6}, ask({0x10}));
+}
+
+void ends_when_the_program_is_gone() {
+    greet();
+    allow({0x06, 2, 0});
+    ask({0x03, 0});
+    run(5100);
+    TEST_ASSERT_EQUAL_UINT32(0, client);
+    TEST_ASSERT_FALSE(gate.mayRead());
+    TEST_ASSERT_FALSE(stream.active());
+    hardware.sent.clear();
+    output();
+    type(line('C', {0x10}));
+    run(200);
+    TEST_ASSERT_EQUAL(1, linesOf('X', output()).size());
+    TEST_ASSERT_EQUAL(0, hardware.sent.size());
+}
+
+void the_button_ends_it() {
+    greet();
+    allow({0x06, 2, 0});
+    buttonPressed = true;
+    keepAlive(4000);
+    buttonPressed = false;
+    run(100);
+    TEST_ASSERT_TRUE(linesOf('X', output()).size() > 0);
+    TEST_ASSERT_EQUAL_UINT32(0, client);
+    TEST_ASSERT_FALSE(gate.mayRead());
+}
+
+void records() {
+    greet();
+    expectAnswer({0x83, 0}, ask({0x03, 0}));
+    run(1000);
+    const auto packets = linesOf('F', output());
+    TEST_ASSERT_TRUE(packets.size() > 1);
+
+    for (const Bytes &packet : packets) {
+        TEST_ASSERT_LESS_OR_EQUAL(ClientLink::kMaxPacketSize, packet.size());
+    }
+
+    TEST_ASSERT_EQUAL(0, hardware.sent.size());
+    expectAnswer({0x84, 0}, ask({0x04}));
+    run(100);
+    TEST_ASSERT_EQUAL(0, linesOf('F', output()).size());
+}
+
+void reads_and_writes_settings() {
+    greet();
+    allow({0x06, 2, 0});
+    auto answers = ask({0x10}, 500);
+    Bytes settings = settingsOf(controller.block);
+    Bytes expected = {0x90, 0};
+    expected.insert(expected.end(), settings.begin(), settings.end());
+    expectAnswer(expected, answers);
+
+    settings[20] ^= 1;
+    Bytes command = {0x12};
+    command.insert(command.end(), settings.begin(), settings.end());
+    const uint16_t sum = crc16(settings.data(), settings.size());
+    command.push_back(sum & 0xff);
+    command.push_back(sum >> 8);
+    // Only reading is allowed.
+    expectAnswer({0x92, 6}, ask(command, 500));
+    TEST_ASSERT_EQUAL(0, controller.writes);
+
+    allow({0x06, 1, 30});
+    ask({0x10}, 500);
+    expectAnswer({0x92, 0}, ask(command, 500));
+    TEST_ASSERT_EQUAL(1, controller.writes);
+    TEST_ASSERT_EQUAL_HEX8(settings[20], controller.block[kBlockStart + 20]);
+
+    // The controller is busy for a moment after a write.
+    keepAlive(4000);
+    expectAnswer({0x93, 0}, ask({0x13}, 500));
+    TEST_ASSERT_EQUAL(1, controller.restarts);
+}
+
+// While nobody reads, answers and frames wait or are lost, but nothing is cut.
+void a_program_that_does_not_read() {
+    greet();
+    ask({0x03, 0});
+    Serial.stuck = true;
+
+    for (int i = 0; i < 10; i++) {
+        type(line('C', {0x01}));
+        keepAlive(1000);
+    }
+
+    TEST_ASSERT_LESS_OR_EQUAL(Serial.txSize, Serial.unread);
+    Serial.stuck = false;
+    Serial.unread = 0;
+    output();
+    keepAlive(1000);
+    TEST_ASSERT_TRUE(linesOf('F', output()).size() > 0);
+    expectAnswer({0x84, 0}, ask({0x04}));
+}
+
+void slcan_listens() {
+    type("\r\r\rC\r");
+    run(10);
+    TEST_ASSERT_EQUAL_STRING("\r", output().c_str());
+    type("V\rN\rS5\rO\r");
+    run(10);
+    TEST_ASSERT_EQUAL_STRING("V1021\rNRCB1\r\r\r", output().substr(0, 14).c_str());
+    run(1000);
+    const std::string frames = output();
+    TEST_ASSERT_GREATER_THAN(100, count(frames, 't'));
+    TEST_ASSERT_EQUAL(std::string::npos, frames.find('!'));
+    TEST_ASSERT_EQUAL(std::string::npos, frames.find('#'));
+    type("C\r");
+    run(10);
+    output();
+    run(1000);
+    TEST_ASSERT_EQUAL_STRING("", output().c_str());
+}
+
+void slcan_never_sends() {
+    type("O\r");
+    run(3000);
+
+    for (const char *text : {"t3FF80A00000000000000\r", "T000003FF0\r", "r3FF0\r",
+                             "R000003FF0\r", "s00\r", "M0000\r"}) {
+        output();
+        type(text);
+        run(50);
+        TEST_ASSERT_EQUAL_MESSAGE(1, count(output(), '\a'), text);
+    }
+
+    TEST_ASSERT_EQUAL(0, hardware.sent.size());
+    TEST_ASSERT_FALSE(hardware.pulledLow);
+    TEST_ASSERT_TRUE(can.stats().silent);
+}
+
+void slcan_changes_the_bit_rate() {
+    hardware.busKbit = 500;
+    type("S6\rO\r");
+    run(1000);
+    TEST_ASSERT_EQUAL_UINT16(500, can.stats().bitrateKbit);
+    TEST_ASSERT_GREATER_THAN(100, count(output(), 't'));
+    // Not while it is open
+    type("S5\r");
+    run(20);
+    TEST_ASSERT_EQUAL(1, count(output(), '\a'));
+    TEST_ASSERT_EQUAL_UINT16(500, can.stats().bitrateKbit);
+}
+
+void slcan_tells_about_problems() {
+    type("O\rF\r");
+    run(20);
+    output();
+    type("F\r");
+    run(20);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, output().find("F00\r"));
+    // Nobody reads for longer than the memory lasts.
+    Serial.stuck = true;
+    run(8000);
+    Serial.stuck = false;
+    Serial.unread = 0;
+    output();
+    type("F\r");
+    run(100);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, output().find("F08\r"));
+}
+
+// The phone doesn't notice another program that only listens.
+void slcan_next_to_bluetooth() {
+    phone.client = 7;
+    expectPhoneAnswer({0x07}, {0x87, 0});
+    expectPhoneAnswer({0x08, 0}, {0x88, 0});
+    expectPhoneAnswer({0x03, 0}, {0x83, 0});
+    type("S5\rO\r");
+    run(500);
+    TEST_ASSERT_GREATER_THAN(100, count(output(), 't'));
+    TEST_ASSERT_TRUE(phone.frames.size() > 0);
+    TEST_ASSERT_TRUE(stream.active());
+    TEST_ASSERT_EQUAL_UINT32(7, client);
+    type("C\rS6\r");
+    run(20);
+    TEST_ASSERT_EQUAL(1, count(output(), '\a'));
+    TEST_ASSERT_EQUAL_UINT16(250, can.stats().bitrateKbit);
+}
+
+void slcan_ignores_an_old_filter() {
+    greet();
+    // Only 7FF, which nothing sends
+    ask({0x08, 0});
+    ask({0x09, 0, 0xff, 7, 0, 0, 0xff, 7, 0, 0});
+    ask({0x0a, 1});
+    TEST_ASSERT_EQUAL_UINT8(1, can.stats().filterSize);
+    type(line('B', {}) + "O\r");
+    run(500);
+    TEST_ASSERT_GREATER_THAN(100, count(output(), 't'));
+}
+
+void only_one_program_has_the_port() {
+    type("O\r");
+    run(100);
+    greet();
+    run(1100);
+    std::string text = output();
+    TEST_ASSERT_EQUAL(0, count(text, 't'));
+    TEST_ASSERT_TRUE(linesOf('S', text).size() > 0);
+
+    // Noise doesn't end it, but another program does.
+    type("hello\r");
+    run(20);
+    TEST_ASSERT_NOT_EQUAL(0, client);
+    TEST_ASSERT_EQUAL(0, count(output(), '\a'));
+    type("O\r");
+    run(1100);
+    text = output();
+    TEST_ASSERT_EQUAL_UINT32(0, client);
+    TEST_ASSERT_EQUAL(std::string::npos, text.find('!'));
+    TEST_ASSERT_GREATER_THAN(100, count(text, 't'));
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(the_first_one_uses_it);
+    RUN_TEST(a_command_right_after_hello);
+    RUN_TEST(nothing_goes_on_with_the_next_client);
+    RUN_TEST(ends_when_the_program_is_gone);
+    RUN_TEST(the_button_ends_it);
+    RUN_TEST(records);
+    RUN_TEST(reads_and_writes_settings);
+    RUN_TEST(a_program_that_does_not_read);
+    RUN_TEST(slcan_listens);
+    RUN_TEST(slcan_never_sends);
+    RUN_TEST(slcan_changes_the_bit_rate);
+    RUN_TEST(slcan_tells_about_problems);
+    RUN_TEST(slcan_next_to_bluetooth);
+    RUN_TEST(slcan_ignores_an_old_filter);
+    RUN_TEST(only_one_program_has_the_port);
+    return UNITY_END();
+}

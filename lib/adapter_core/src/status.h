@@ -37,6 +37,8 @@ struct Status {
     uint32_t leftOut = 0;
     // How long settings may still be written
     uint8_t secondsToWrite = 0;
+    // Another client uses the adapter, and not the one that gets this.
+    bool inUse = false;
 };
 
 // docs/protocol.md has the format. New fields only go to the end.

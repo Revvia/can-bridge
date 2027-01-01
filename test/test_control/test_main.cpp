@@ -1043,18 +1043,22 @@ void status_has_the_documented_bytes() {
     encodeStatus(status, out);
     TEST_ASSERT_EQUAL_HEX8(0x60, out[1]);
     TEST_ASSERT_EQUAL_UINT8(32, out[38]);
+    status = Status();
+    status.inUse = true;
+    encodeStatus(status, out);
+    TEST_ASSERT_EQUAL_HEX8(0x80, out[1]);
 }
 
 // The example in docs/protocol.md
 void version_answer_has_the_documented_bytes() {
-    expectAnswer({0x81, 0, 2, 0, 0, 1, 0xc3, 0, 0x10, 32, 15, 0, 0, 0}, 0x01,
-                 CommandResult::Ok, {{2, 0, 0}, 4096, kFeatures});
+    expectAnswer({0x81, 0, 2, 1, 0, 1, 0xc3, 0, 0x10, 32, 15, 0, 0, 0}, 0x01,
+                 CommandResult::Ok, {{2, 1, 0}, 4096, kFeatures});
     expectAnswer({0x81, 0, 2, 3, 4, 1, 0xc3, 6, 5, 32, 0x0a, 9, 8, 7}, 0x01,
                  CommandResult::Ok, {{2, 3, 4}, 0x0506, 0x0708090a});
 }
 
 void other_answers_have_no_version() {
-    const Version version = {{2, 0, 0}, 4096, kFeatures};
+    const Version version = {{2, 1, 0}, 4096, kFeatures};
     expectAnswer({0x81, 2}, 0x01, CommandResult::BadLength, version);
     expectAnswer({0x83, 0}, 0x03, CommandResult::Ok, version);
     expectAnswer({0x83, 3}, 0x03, CommandResult::BadValue, version);

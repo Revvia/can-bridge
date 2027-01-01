@@ -36,10 +36,28 @@ remove them with `grep -v '^#'`. The times are seconds since the adapter was swi
 The converter also reports whether anything is missing or damaged. When the same log
 also has the settings of a controller, each time counts as one damaged value.
 
-At a desk, the same format comes out of USB: `pio device monitor`. A line like
-`# lost 12 frames` tells when the computer was too slow. Because the adapter never
-acknowledges, a test bus needs two other devices. With only one, it repeats the same frame
-forever.
+## Over USB
+
+Programs for serial CAN adapters can record through the USB-C port, with a normal data cable. The
+adapter only listens then. For example with [can-utils](https://github.com/linux-can/can-utils)
+on Linux, at 250 kbit/s (`-s5`):
+
+```sh
+sudo slcand -o -c -s5 /dev/ttyACM0 can0
+sudo ip link set can0 up
+candump -l can0
+```
+
+Or with [python-can](https://python-can.readthedocs.io/):
+
+```sh
+python3 -m can.logger -i slcan -c /dev/ttyACM0 -b 250000 -f recording.log
+```
+
+The [list of commands](protocol.md#with-other-can-programs-slcan) has the other bit rates.
+
+Because the adapter never acknowledges while it only listens, a test bus needs two other
+devices. With only one, it repeats the same frame forever.
 
 ## How much fits through Bluetooth
 

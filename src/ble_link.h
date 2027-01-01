@@ -9,9 +9,8 @@
 #include <cstdint>
 #include <mutex>
 
-#include "command.h"
+#include "client_link.h"
 #include "pairing_guard.h"
-#include "status.h"
 
 // The Bluetooth service. Bluetooth has its own task. That one only puts commands
 // in a queue and answers questions about pairing, and everything else here is for
@@ -19,31 +18,19 @@
 //
 // Only a client that is encrypted with the key of a stored bond gets or changes
 // anything. The library checks the encryption, and PairingGuard checks both again.
-class BleLink : PairingGuard::Owner,
+class BleLink : public ClientLink,
+                PairingGuard::Owner,
                 NimBLEServerCallbacks,
                 NimBLECharacteristicCallbacks,
                 NimBLEDeviceCallbacks {
 public:
-    struct RawCommand {
-        // The number of the client that wrote it
-        uint32_t client;
-        uint8_t length;
-        // One more than any valid command, so that a longer one stays invalid
-        uint8_t data[kMaxCommandSize + 1];
-    };
-
-    // Two full Bluetooth LE packets. More would not be faster.
-    static constexpr size_t kMaxPacketSize = 495;
-
     void begin();
 
     // Disconnects clients that aren't trusted in time, and makes sure that the next
     // one can connect. Call this often.
     void update();
 
-    // The number of the trusted client, or 0. Another connection has another
-    // number, even when it is the same phone.
-    uint32_t client() { return guard_.client(); }
+    uint32_t client() override { return guard_.client(); }
     // The library's number for the connection
     uint16_t connection() const { return guard_.link(); }
 
@@ -55,17 +42,13 @@ public:
     // Returns true when no bond is left. Can take 2 seconds.
     bool deleteBonds() { return guard_.deleteBonds(); }
 
-    bool takeCommand(RawCommand &command);
+    bool takeCommand(RawCommand &command) override;
 
-    // The size that fits in one notification now
-    size_t packetSize() const;
-    bool wantsFrames() { return framesWanted_ && client() != 0; }
-
-    // Returns false when it could not be queued. Try again later.
-    bool sendFrames(const uint8_t *data, size_t size);
-    // Returns false when there was no room to send it. Nobody listening is fine.
-    bool answer(const uint8_t *data, size_t size);
-    void publishStatus(const uint8_t (&data)[kStatusSize]);
+    size_t packetSize() const override;
+    bool wantsFrames() override { return framesWanted_ && client() != 0; }
+    bool sendFrames(const uint8_t *data, size_t size) override;
+    bool answer(const uint8_t *data, size_t size) override;
+    void publishStatus(const uint8_t (&data)[kStatusSize]) override;
 
 private:
     uint64_t now() override;
