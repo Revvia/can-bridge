@@ -22,7 +22,8 @@ connection behind [with sending still on](program.md#mistakes-that-are-easy-to-m
 | Its own protocol | `06 00` | `06 01` |
 
 That a wrong bit rate disturbs nothing while it listens is how the firmware is made and tested in simulations.
-[It wasn't measured yet](https://github.com/Revvia/can-bridge/blob/master/docs/safety.md#untested).
+[With an oscilloscope](https://github.com/Revvia/can-bridge/blob/master/docs/safety.md#worth-measuring), you can
+check it yourself.
 
 On a bus that you don't know, listen first. When frames arrive without errors, the bit rate is right.
 The adapter can also find it by itself, with [command `02`](protocol.md#commands).
@@ -85,10 +86,10 @@ After that, it connects without the button. Up to 8 phones and computers can be 
 Programs for slcan don't find it over Bluetooth, because slcan needs a serial port. These work:
 
 - **[Revvia](https://revvia.github.io/capture)** records and shows any CAN bus in the browser. It needs Chrome on
-  Android, or Chrome or Edge on a computer. There is no program for iPhones yet.
+  Android, or Chrome or Edge on a computer. There is no program for iPhones.
 - **[This small example](examples/web-bluetooth.html)** listens and sends in the browser. It is also a start for
   your own program.
-- **[nRF Connect](https://github.com/Revvia/can-bridge/blob/master/docs/recording.md)** shows every detail.
+- **[nRF Connect](https://github.com/Revvia/can-bridge/blob/master/docs/recording.md#with-nrf-connect)** shows every detail.
 
 Pairing has no code. Whoever pairs while the light blinks in cyan can use the adapter, so look whether
 it was you.

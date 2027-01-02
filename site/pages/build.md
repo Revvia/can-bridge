@@ -7,8 +7,8 @@ soldered.
 
 | Part | Price | What it does |
 | --- | --- | --- |
-| [M5Stack AtomS3-Lite](https://docs.m5stack.com/en/core/AtomS3%20Lite) (C124) | $7.50 to $9 | A tiny computer with Bluetooth, USB-C, a light and a button |
-| [M5Stack Atomic CAN Base](https://docs.m5stack.com/en/atom/Atomic%20CAN%20Base) (A103) | $7.50 to $10 | Connects it to the CAN bus, electrically isolated |
+| [M5Stack AtomS3-Lite](https://docs.m5stack.com/en/core/AtomS3-Lite) (C124) | $7.50 to $9 | A tiny computer with Bluetooth, USB-C, a light and a button |
+| [M5Stack Atomic CAN Base](https://docs.m5stack.com/en/atom/Atomic_CAN_Base) (A103) | $7.50 to $10 | Connects it to the CAN bus, electrically isolated |
 
 Prices are from January 2027, before shipping. M5Stack sells both, and so do many electronics
 shops.

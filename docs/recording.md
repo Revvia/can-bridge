@@ -1,12 +1,17 @@
 # Recording without Revvia
 
-With Revvia, connect and let its Capture page do the rest. These steps are for nRF Connect,
-an app that shows every detail.
+[Revvia's Capture page](https://revvia.github.io/capture) records in the browser, and needs none
+of this. Here is how to record with other programs: over Bluetooth with nRF Connect, or
+[over USB](#over-usb) with programs for CAN adapters.
 
-1. Pair as in the [tests at the desk](bench-tests.md). The vehicle is parked and switched
-   off. Connect the adapter to it, then switch the vehicle on. Without power, its
-   devices say nothing.
-2. In nRF Connect, connect to "Revvia CAN Bridge". On Android, **request an MTU of 517**.
+## With nRF Connect
+
+This app for phones shows every detail.
+
+1. [Connect the adapter](../README.md#connect-it-to-a-can-bus) to the vehicle or machine, and
+   switch that on. Without power, its devices say nothing. To pair, hold the large button on the
+   adapter for 3 seconds, and release it.
+2. In nRF Connect, connect to "Revvia CAN Bridge" within 60 seconds. On Android, **request an MTU of 517**.
    With the smallest MTU, frames don't fit and nothing is sent.
 3. Turn on notifications of the command characteristic, the status and the frames.
 4. The LED should flicker in green. When it blinks red, the bit rate is wrong: write
@@ -52,9 +57,8 @@ Or with [python-can](https://python-can.readthedocs.io/):
 python3 -m can.logger -i slcan -c /dev/ttyACM0 -b 250000 --listen-only -f recording.log
 ```
 
-Before python-can 4.7, write `--listen-only=True`. Version 4.6 ignores that, but
-knows `--bus-kwargs listen_only=True`. SavvyCAN can't only
-listen: its setting for that only stops its own sending.
+Use python-can 4.7 or later: older ones can ignore `--listen-only` without a word. SavvyCAN can't
+only listen: its setting for that only stops its own sending.
 
 **To also send,** use `-o` in place of `-l`, or leave out `--listen-only`. Check the bit rate first.
 
@@ -68,8 +72,8 @@ devices. With only one, it repeats the same frame forever.
 
 ## How much fits through Bluetooth
 
-By calculation, for frames with 11-bit IDs and a bus that is completely full. Measured only
-once, on a laptop: about 3,170 frames per second with 2 bytes each at 250 kbit/s, for 21
+This is calculated, for frames with 11-bit IDs and a bus that is completely full. In a measurement
+with a laptop, about 3,170 frames per second with 2 bytes each came through at 250 kbit/s, for 21
 seconds, and none was lost.
 
 | Bus | Frames per second | Bluetooth data | Memory lasts |

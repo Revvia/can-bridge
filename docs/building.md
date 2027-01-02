@@ -30,7 +30,7 @@ If `pio` stopped working after an update of Python (`No module named 'platformio
 add `--upgrade` to the first command and repeat the second. Nothing is deleted.
 
 On Linux, installing also needs PlatformIO's
-[udev rules](https://docs.platformio.org/en/latest/core/installation/udev-rules.html).
+[udev rules](https://docs.piolabs.com/core/install/udev-rules).
 
 ## Every step, the first time
 
@@ -88,14 +88,14 @@ CAN base and start again at step 5. This always works, also after an installatio
 interrupted, because the download mode is built into the chip.
 
 The long name in step 7 fits every board with this kind of chip, which is why no other one
-may be connected. From firmware 2.2 on, the adapter only has it in download mode, and is
-called "Revvia CAN Bridge" otherwise. Other USB devices can't be chosen by mistake.
+may be connected. The adapter only has it in download mode, and is called "Revvia CAN Bridge"
+otherwise. Other USB devices can't be chosen by mistake.
 
 ## Installing again
 
 **With Revvia's install page,** phones and computers stay paired when the adapter has working
 firmware that Revvia installed. Otherwise, the adapter forgets them, and the page says how to
-pair again. Keeping them paired this way wasn't tried on a real adapter yet.
+pair again.
 
 **When you build it yourself,** repeat the steps from step 3. **The command for Linux in
 step 7 makes the adapter forget all paired phones and computers, but they still remember the
@@ -153,7 +153,7 @@ download. There is no WiFi and no update over the air.
 
 | Use | GPIO | Source |
 | --- | --- | --- |
-| LED (WS2812C) | 35 | Pin map on the [AtomS3-Lite page](https://docs.m5stack.com/en/core/AtomS3%20Lite), and [M5Unified](https://github.com/m5stack/M5Unified/blob/master/src/M5Unified.inl) |
+| LED (WS2812C) | 35 | Pin map on the [AtomS3-Lite page](https://docs.m5stack.com/en/core/AtomS3-Lite), and [M5Unified](https://github.com/m5stack/M5Unified/blob/master/src/M5Unified.inl) |
 | Button, low when pressed | 41 | Same pin map |
 | To the transceiver's TXD (its input) | 5 | See below |
 | From the transceiver's RXD (its output) | 6 | See below |

@@ -27,4 +27,4 @@ The pages below are Markdown. https://revvia.github.io/can-bridge/llms-full.txt 
 ## Optional
 
 - [Source code](https://github.com/Revvia/can-bridge): the firmware and its tests
-- [Safety, and what is untested](https://github.com/Revvia/can-bridge/blob/master/docs/safety.md)
+- [Safety, and what was measured](https://github.com/Revvia/can-bridge/blob/master/docs/safety.md)

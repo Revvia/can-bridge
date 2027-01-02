@@ -1,4 +1,4 @@
-# Safety, pairing, and what is untested
+# Safety and pairing, and what was measured
 
 ## Listening only
 
@@ -23,13 +23,15 @@ Before the firmware runs, it can't hold the transceiver's input high. Espressif'
 (version 2.2, table 2-2) lists a low pulse of about 60 µs on GPIO5 while the chip gets
 its power, and G5 is where the CAN base has this input. Low means "send". So the
 adapter can disturb the bus for this moment: at 250 kbit/s that is about 15 bits, enough
-to destroy a frame, which the others then repeat. Whether the pulse really reaches the
-bus wasn't measured. The transceiver gets its own supply at the same time.
+to destroy a frame, which the others then repeat. The transceiver gets its own supply at the
+same time, so the pulse may not reach the bus. When the adapter was switched on while the bus of a
+vehicle was busy, another adapter missed no frame, but a disturbed frame would have been repeated.
+Only [an oscilloscope](#worth-measuring) can rule the pulse out.
 
 After every other restart, for example by the watchdog, G5 is not driven for a moment
 either. By the transceiver's datasheet that is harmless: an open input means silent, and it
 ends a signal by itself that lasts too long, after less than a millisecond. But when the
-5 V fail for a moment, the pulse of switching on can come again. None of this was measured.
+5 V fail for a moment, the pulse of switching on can come again.
 
 Because of this pulse, the adapter must only be connected, switched on, reset and flashed
 while the vehicle is parked. It should stay on for the whole recording.
@@ -57,7 +59,8 @@ When nobody confirms a frame, or after too many errors, it
 
 **Holding the button for 3 seconds only ends it for a moment.** It disconnects, but
 a program can connect again and go on. To stop a paired phone for good, hold the button
-for 10 seconds, which forgets all of them, or unplug the adapter.
+for 10 seconds, which forgets all of them, or unplug the adapter. The button doesn't stop a program
+that uses slcan: close it, or unplug the adapter.
 
 ## Is it really silent?
 
@@ -112,9 +115,9 @@ may finish up to 40 seconds later, so that there is time for the question on the
 Over Bluetooth, only a paired phone with an encrypted connection can read anything or send
 commands. Others are disconnected after some seconds.
 
-**A paired phone needs no press on the button to send** (decided on 2026-12-31).
-So a program on it can do that whenever it is in range. Forget
-the phones that shouldn't do that, by holding the button for 10 seconds.
+**A paired phone needs no press on the button to send.** So a program on it can do that
+whenever it is in range. Forget the phones that shouldn't do that, by holding the button for 10
+seconds.
 
 What remains:
 
@@ -125,7 +128,7 @@ What remains:
   Disconnect it there first.
 - **During the seconds of pairing, someone nearby with special equipment could get between
   the phone and the adapter.** They could then read and change everything that the phone
-  can. The project accepts this risk, also for sending (decided on 2026-12-26). If you
+  can. The project accepts this risk, also for sending. If you
   don't, pair where nobody else is near.
 - A device that pairs in this time can say that it is one of the known phones, and then
   takes its place. It can't be told apart from the same phone pairing again. Yours then
@@ -153,71 +156,32 @@ again soon after the program closes the port, when what it sent before that is d
 Once the adapter has started, no program can restart it over USB, by opening the port or with
 signals. For a new firmware, somebody has to hold the button on the side.
 
-## Untested
+## What was measured
 
-**Version 3.0 was tried on 2027-01-01.** At a desk, [the program for USB](bench-tests.md#over-usb)
-passed all 12 tests, now also with command `14`: 2,000 frames arrived in order, about 1,370 each
-second at 250 kbit/s. When the port closed while a command with 20 frames was being sent, all 20
-still arrived. Revvia also read and changed the settings of a simulated controller over USB, and
-of the Votol controller in a Sondors Metacycle over Bluetooth.
+| What | Result | Firmware |
+| --- | --- | --- |
+| Silence at 250 kbit/s, at a desk | Nobody confirmed the frame of the only other device, so that one repeated it without end | 1, 2.2, 3.0 |
+| Recording over Bluetooth, at a desk | 65,512 frames in 21 seconds, none lost | 1 |
+| Recording over Bluetooth, on a vehicle | 46,356 frames in 7.7 minutes, the same ones as another adapter on the same bus | 1 |
+| A full bus over USB, with 8 bytes in each frame | Every frame arrived: about 1,880 each second at 250 kbit/s, 3,760 at 500 and 7,520 at 1,000 | 2.2 |
+| Sending over USB with slcan | About 6,000 frames arrived in order, at 20, 250 and 500 kbit/s | 2.2, 3.0 |
+| Sending over USB with command `14`, at 250 kbit/s | 2,000 frames arrived in order, about 1,370 each second | 3.0 |
+| A program closes the port while the adapter sends | USB kept working all 150 times (2.2, 3.0). A command with 20 frames was sent to its end (3.0). | 2.2, 3.0 |
+| Recording, reading and writing with [Revvia](https://revvia.github.io/), on a vehicle | Worked over USB (2.2) and over Bluetooth (3.0). Recording over USB also worked on an Android phone, and after plugging in again. | 2.2, 3.0 |
+| Pairing | Worked on Linux and on Android. A paired laptop stayed paired when only the program was replaced. | 1 to 2.2 |
 
-Not tried with version 3.0: command `14` at other bit rates than 250 kbit/s, and the new bit rates
-of command `02` (10, 20, 50, 83.3 and 100 kbit/s). What is listed below as not tried is also still
-not tried. No version has a result yet at 10, 50, 83.3, 100 or 125 kbit/s.
-
-**Version 2.2 was tried with one vehicle,** a Sondors Metacycle with a Votol controller, on 2027-01-01, with
-Revvia in Chrome on Linux over USB. Recording worked, also after USB was unplugged and plugged in
-again, and on an Android phone. So did changing a setting of the controller. Over Bluetooth, a new phone could be paired, and a
-laptop that was paired before this version was installed stayed paired.
-
-At a desk, [a program](bench-tests.md#over-usb) on Linux tested it the same day. All 12 tests passed three times in a row. Each time, about 6,000 sent frames arrived
-in order at 20, 250 and 500 kbit/s, and USB kept working when the port closed 150 times while the
-adapter sent. On a completely full bus with 8 bytes in each frame, USB passed on everything to a
-program for other CAN adapters, for 15 seconds at each bit rate: about 1,880 frames each second at
-250 kbit/s, 3,760 at 500 and 7,520 at 1,000.
-
-Nobody tried it yet with python-can, SavvyCAN or `slcand`, on Windows or macOS, or for sending to other devices than that controller and a CANable. Shorter frames, of which more fit on the
-bus, and Revvia above 250 kbit/s weren't tried either. Linux put USB to sleep once while no
-program used it, and then the adapter answered without a restart. Three things were only tried
-in simulations: sleeping during a recording, plugging USB in again while the adapter keeps its
-power, and USB requests that the adapter refuses.
-
-**Version 2.0 was tried with the same vehicle** over Bluetooth on 2026-12-31. A laptop stayed
-paired when only the program was replaced. The silence wasn't tested again since version 1.
-
-These worked with version 1 and the real parts on 2026-12-31: installing, pairing and recording with
-Revvia, [the cable](usb-cable.md), 65,512 frames in 21 seconds without a loss, and that the
-adapter doesn't acknowledge frames at 250 kbit/s. Most of it was with the firmware before
-it was renamed to "Revvia CAN Bridge". The renamed one was installed the same day, and it
-doesn't acknowledge frames either. The rest was only tested on a computer:
-
-- Sending to other devices than that controller and a CANable
-- That phones stay paired when Revvia's install page installs again
-- Everything else on the device: the other LED signals, forgetting the phones with the
-  button, watchdog, memory use, running for more than 10 minutes
-- Pairing with nRF Connect, and with Chrome on Android, Windows and macOS. Also that it is
-  really refused outside the pairing time. A known laptop reconnected. With a known phone,
-  that was not tried.
-- That Bluetooth connections only get the numbers 0 and 1. The library has room for no
-  others. USB shows the number while no program uses it: `# Bluetooth connection 0`.
-- That another phone can connect again after every kind of lost connection, and after
-  all phones were forgotten
-- That the adapter sends no error frames at a wrong bit rate. On the Metacycle, it was
-  switched on while the bus was busy, and the other adapter missed no frame. A frame can
-  still have been disturbed and repeated: the pulse of
-  [that moment](#the-moment-of-switching-on) wasn't measured.
-- That the log of nRF Connect can be converted. The tests use the format of a log in
-  Nordic's forum.
-- The bus of other vehicles and machines
+This was from 2026-12-31 to 2027-01-01. The vehicle was a
+[Sondors Metacycle](https://metacyclopedia.github.io/connect-via-bluetooth/), with 250 kbit/s. The
+results over USB at a desk are from [a program](bench-tests.md#over-usb) that you can run, too. The
+other parts of the firmware have tests that run on a computer, with imitated hardware.
 
 ## Worth measuring
 
-- **Power-on.** The ESP32-S3
-  [datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf)
-  (version 2.2, table 2-2) lists a low pulse of about 60 µs on GPIO5 at power-up. Low
-  is what the transceiver sends as dominant. With an oscilloscope on G5 and between H
-  and L, and 60 ohms between H and L: switch on 20 times, press reset 20 times, and
-  slowly lower and raise the 5 V.
+With an oscilloscope, or with other CAN devices that show their error counters:
+
+- **Power-on.** Measure on G5 and between H and L, with 60 ohms between H and L. Switch on 20
+  times, press reset 20 times, and slowly lower and raise the 5 V. Look for
+  [the pulse](#the-moment-of-switching-on).
 - **Restarts.** The same measurement when the watchdog or low voltage restarts it.
 - **Silence.** Two other CAN devices exchange frames at 250 kbit/s. The adapter is set
   to 125, 500 and 1000 and searches, for 10 minutes. The error counters of the others

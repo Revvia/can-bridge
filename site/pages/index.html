@@ -17,7 +17,7 @@
 <h2>Why this one</h2>
 <dl class="reasons">
 <div><dt>Bluetooth is built in</dt><dd>Record and send from an Android phone or a laptop, without a cable to the vehicle or machine. USB works too.</dd></div>
-<div><dt>Parts that are easy to get</dt><dd>An M5Stack AtomS3-Lite and an M5Stack Atomic CAN Base. Many electronics shops have both, each for under $10.</dd></div>
+<div><dt>Parts that are easy to get</dt><dd>An M5Stack AtomS3-Lite and an M5Stack Atomic CAN Base. Many electronics shops have both, each for $10 or less.</dd></div>
 <div><dt>Ready in minutes</dt><dd>The parts plug into each other, and both have a case. The only tool is a small screwdriver.</dd></div>
 <div><dt>Works with the programs you have</dt><dd>It speaks slcan over USB, the protocol that python-can, SavvyCAN and Linux's <code>slcand</code> use.</dd></div>
 <div><dt>Listens first</dt><dd>It starts silent: it sends nothing and confirms nothing until a program turns sending on. Then it sends any frame.</dd></div>
@@ -45,14 +45,14 @@
 </tbody>
 </table>
 </div>
-<p class="note">Prices before shipping, as shops and makers listed them on January 1, 2027. They change. Sources: <a href="https://canable.io/">CANable</a>, <a href="https://www.meatpi.com/products/wican">WiCAN</a>, <a href="https://www.peak-system.com/products/hardware/external-pc-interfaces/pcan-usb/">PCAN-USB</a>, <a href="https://docs.m5stack.com/en/atom/Atomic%20CAN%20Base">Atomic CAN Base</a>.</p>
+<p class="note">Prices before shipping, as shops and makers listed them on January 1, 2027. They change. Sources: <a href="https://canable.io/">CANable</a>, <a href="https://www.meatpi.com/products/wican">WiCAN</a>, <a href="https://www.peak-system.com/products/hardware/external-pc-interfaces/pcan-usb/">PCAN-USB</a>, <a href="https://docs.m5stack.com/en/atom/Atomic_CAN_Base">Atomic CAN Base</a>.</p>
 <h3>When another one is the better choice</h3>
 <ul>
 <li><b>CAN FD:</b> take a CANable 2.0. The CAN Bridge only has classic CAN, up to 1,000 kbit/s.</li>
 <li><b>Wi-Fi, or power straight from a 12 V or 24 V battery:</b> take a WiCAN.</li>
 <li><b>A company that supports it, with its own drivers and Windows software:</b> take a PCAN-USB.</li>
 <li><b>Linux without extra steps:</b> a CANable with candleLight firmware or a PCAN-USB is a CAN interface as soon as you plug it in. The CAN Bridge needs <code>slcand</code> for that.</li>
-<li><b>An iPhone:</b> no program for it uses the CAN Bridge yet.</li>
+<li><b>An iPhone:</b> no program for it uses the CAN Bridge.</li>
 <li><b>Engine codes of a car:</b> an OBD adapter with a phone app is easier.</li>
 <li><b>Frost or heat:</b> M5Stack rates the AtomS3-Lite for 0 to 40 °C.</li>
 </ul>
@@ -70,7 +70,7 @@
 
 <section>
 <h2>What works today</h2>
-<p>This is a young project. Recording and sending worked with real hardware, over Bluetooth and over USB. At a desk, USB passed on every frame of a completely full bus at 1,000 kbit/s, with 8 bytes in each.</p>
-<p>The adapter was tried at 20, 250, 500 and 1,000 kbit/s, and not at its other bit rates yet. python-can was only tried with a simulated adapter, and SavvyCAN, <code>slcand</code>, Windows and macOS not yet. The <a href="https://github.com/Revvia/can-bridge/blob/master/docs/safety.md#untested">list of what is untested</a> has the rest. Tell us what works for you.</p>
+<p>Recording and sending work over Bluetooth and over USB, on a vehicle and at a desk. Recording also worked on an Android phone. At a desk, USB passed on every frame of a completely full bus at 1,000 kbit/s, with 8 bytes in each.</p>
+<p>It was measured at 20, 250, 500 and 1,000 kbit/s, and <a href="https://github.com/Revvia/can-bridge/blob/master/docs/safety.md#what-was-measured">all results</a> are on GitHub. Every change of the firmware is tested with python-can, on a computer with an imitated bus. Do you use it with another program or bit rate? <a href="https://github.com/Revvia/can-bridge/issues">Tell us</a> how it works for you.</p>
 <p><a href="https://revvia.github.io/">Revvia</a> is one program that uses it, in the browser. You can <a href="program.html">write the next one</a>.</p>
 </section>

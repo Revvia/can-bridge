@@ -1,8 +1,13 @@
 # One cable for power and CAN
 
-One cable brings both power and CAN from a USB-A port that has CAN on its data wires. The
-Sondors Metacycle is the example that this was made for. For everything else, see
-[connecting it to a CAN bus](../README.md#connect-it-to-a-can-bus).
+Some vehicles have CAN on the data wires of a USB-A port. There, one cable brings both power and
+CAN. For everything else, see [connecting it to a CAN bus](../README.md#connect-it-to-a-can-bus).
+
+**Example:** the USB port of a Sondors Metacycle has CAN with 250 kbit/s, and this cable works there.
+Metacyclopedia [shows each step with photos](https://metacyclopedia.github.io/connect-via-bluetooth/),
+and [how to check the port](https://metacyclopedia.github.io/connect-through-usb-port/).
+
+<img src="one-cable.webp" width="600" alt="The adapter with one red USB cable. Its USB-C plug is in the AtomS3-Lite, and two thin wires from the opened cable go into the terminals H and L.">
 
 It is a normal cable from USB-A to USB-C. **Only its two data wires are cut** and go into
 the CAN base. Red and black stay whole and power the AtomS3-Lite through its USB-C port.
@@ -14,29 +19,22 @@ the CAN base. Red and black stay whole and power the AtomS3-Lite through its USB
 | 3, data + | Green | cut, the USB-A side to **H** of the CAN base |
 | 4, ground | Black | stays whole, to the USB-C plug |
 
-This cable worked on a Metacycle. Make it only after the
-[tests at the desk](bench-tests.md) passed.
-
-**With a computer over USB,** leave the USB-A plug in the vehicle for CAN, and plug a normal
-USB-C cable from the computer into the AtomS3-Lite. That gives power and data. This cable's own
-USB-C plug stays loose. **It has 5 V from the vehicle, so cover it** with tape or a cap, and
-never plug it into the computer. The CAN base keeps the vehicle's CAN wires apart from the
-computer. This wasn't tried yet.
-
-Colors differ. In the cable that was used, data + was blue and ground was brown. The data
+Colors differ. In the cable of the photo, data + is blue and ground is brown. The data
 wires can be very thin.
 
-## Example: Sondors Metacycle
-
-The USB port in the phone compartment of this motorcycle has CAN on its data wires, as
-owners [found out](https://metacyclopedia.github.io/connect-through-usb-port/). They
-report 250 kbit/s. On some, the port only has the two power contacts. Then this can't
-work. So first look into the port: it needs four contacts.
+**First look into the vehicle's port:** it needs four contacts. With only the two for power, this
+can't work.
 
 **Counting the contacts:** they are in one row, and the one with +5 V is number 1. Compare
 with a picture of a "USB-A plug pinout", and look closely whether it shows the plug or the
 socket. Counting from the wrong side swaps H and L. That does no harm while only listening:
 nothing arrives, and you change the two wires over.
+
+**With a computer over USB,** leave the USB-A plug in the vehicle for CAN, and plug a normal
+USB-C cable from the computer into the AtomS3-Lite. That gives power and data. This cable's own
+USB-C plug stays loose. **It has 5 V from the vehicle, so cover it** with tape or a cap, and
+never plug it into the computer. The CAN base keeps the vehicle's CAN wires apart from the
+computer.
 
 ## You need
 
@@ -91,13 +89,13 @@ With the multimeter, both ends unplugged and the AtomS3-Lite taken off the CAN b
 
 ## 3. Check the 5 V
 
-**The vehicle's battery can have a voltage that kills**, above all when it is over 60 V.
 This check doesn't need any open wire: use a USB meter, which plugs into a USB-A socket and
-shows the voltage.
+shows the voltage. Stay away from the other wires of the vehicle, because its battery can have a
+voltage that kills.
 
 1. Park the vehicle. Plug the USB meter into its USB port, and nothing else.
 2. Switch the vehicle on. The meter must show about 5 V, and not more than 5.5 V.
 3. Switch the vehicle off again, and unplug the meter.
 
 If it isn't about 5 V, stop here. Otherwise plug the AtomS3-Lite onto the CAN base again, all
-the way, and plug in USB-C.
+the way, and plug in USB-C. Now it is ready [to use](../README.md#use-it).

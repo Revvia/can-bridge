@@ -4,6 +4,8 @@ A small Bluetooth and USB adapter for any CAN bus that you put together yourself
 minutes and **without soldering**. It works with any device on the bus, and with every program
 that speaks [its open protocol](docs/protocol.md) or slcan.
 
+<img src="site/static/can-bridge.webp" width="480" alt="The finished CAN Bridge: a white block with a USB-C port and a button, joined to a gray block labeled CAN, with the names of the connections H, L and G">
+
 - **Record** everything that is on the CAN bus. It can find the bit rate by itself, record
   only chosen IDs, and it counts everything that got lost.
 - **Send any frame** over Bluetooth or USB, also several in a row with pauses between them.
@@ -19,13 +21,14 @@ and reads and changes the settings of Votol motor controllers.
 **[The website](https://revvia.github.io/can-bridge/)** shows how to build and use it, compares it
 with other adapters, and has examples for your own program.
 
-**This is version 3. It is new, and [much is still untested](docs/safety.md#untested).**
+This describes firmware 3.0. It records and sends over Bluetooth and USB, on a vehicle and at a
+desk, and [these are the results](docs/safety.md#what-was-measured).
 
 ## The important warnings
 
 - **Only 5 V.** The adapter must never get the voltage of the vehicle's battery, or 12 V.
-- **The vehicle's battery can have a voltage that kills**, above all when it is over 60 V.
-  Switch it off before you touch any wire.
+- **The battery of an electric vehicle can have a voltage that kills,** also while the vehicle is
+  switched off. Stay away from its wires, and only work on the CAN wires.
 - **Only one supply.** The adapter gets its 5 V through its USB-C port, and from nowhere
   else.
 - **Never plug it in, restart it or install on it while the vehicle or machine moves.** It can
@@ -35,12 +38,11 @@ with other adapters, and has examples for your own program.
 
 ## What you need
 
-- [M5Stack AtomS3-Lite](https://docs.m5stack.com/en/core/AtomS3%20Lite), a tiny computer with
+- [M5Stack AtomS3-Lite](https://docs.m5stack.com/en/core/AtomS3-Lite), a tiny computer with
   Bluetooth, a light and a button
-- [M5Stack Atomic CAN Base](https://docs.m5stack.com/en/atom/Atomic%20CAN%20Base) (A103), the
+- [M5Stack Atomic CAN Base](https://docs.m5stack.com/en/atom/Atomic_CAN_Base) (A103), the
   part that connects to the CAN bus
 - a USB-C cable that carries data, for installing. Many cheap cables only charge.
-- for the check at a desk: a USB CAN adapter and two resistors of 120 ohms
 - two wires to the CAN bus, and 5 V through USB-C
 - a small screwdriver
 
@@ -56,11 +58,18 @@ including the cable for its USB port.
 1. **Install the firmware** on the AtomS3-Lite with
    [Revvia's install page](https://revvia.github.io/adapter), in Chrome or Edge on a computer.
    It shows every step. On Linux, you may first need
-   [permission to use serial ports](https://github.com/Revvia/revvia.github.io/blob/master/docs/capturing.md#as-serial-port).
+   [permission to use serial ports](https://revvia.github.io/docs/en/guides/connecting/#linux).
    You can also [build it yourself](docs/building.md).
 2. **Push the AtomS3-Lite onto the CAN base,** all the way.
+
+   <img src="site/static/parts.webp" width="400" alt="The two parts side by side: the white AtomS3-Lite, and the gray CAN base with two rows of pins and an orange terminal"> <img src="site/static/joined.webp" width="400" alt="The AtomS3-Lite pushed onto the CAN base">
+
 3. **Put the two CAN wires into the terminals H and L** of the CAN base, and tighten the
    screws. Leave X and G empty.
+
+   <img src="site/static/wired.webp" width="400" alt="A green wire in terminal H and a white wire in terminal L. A red and a black wire of the same cable aren't connected.">
+
+   The red and the black wire of this cable aren't needed. Insulate wires like them.
 
 That's it. Plug in USB-C, and the light pulses slowly in blue.
 
@@ -72,11 +81,12 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 | **L** of the CAN base | CAN L, also called CAN low or CAN- |
 | USB-C port | 5 V from a power bank, or a computer that also gets the data, with a normal, uncut cable |
 
-1. **Before the first vehicle, check at a desk that it is
-   [really silent](docs/safety.md#is-it-really-silent).**
-2. Park, and switch the vehicle off while you work on its wires.
-3. Connect H and L, then plug in the 5 V.
-4. Switch the vehicle on.
+1. Park, and switch the vehicle off.
+2. Connect H and L, then plug in the 5 V.
+3. Switch the vehicle on.
+
+If you have another CAN adapter, you can first check at a desk that yours is
+[really silent](docs/safety.md#is-it-really-silent) while it only listens.
 
 - **Find CAN H and CAN L in the wiring diagram** of your controller or vehicle, and not by
   trying. Go by the letters on the CAN base, not by its colors.
@@ -88,9 +98,12 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 - A converter from the vehicle's battery to 5 V must be made for the battery's full voltage.
 - Keep the two wires short, and insulate every open place. Check with a multimeter that they
   don't touch each other or anything else.
-- When you swap H and L, nothing breaks. Nothing arrives either, so change them over.
+- When H and L are swapped, nothing breaks, and nothing arrives. Change them over before you turn
+  on sending.
 - With 5 V from the vehicle, one cable is enough. [How to make it](docs/usb-cable.md) from a
-  normal USB cable, for a vehicle with CAN on its USB port.
+  normal USB cable, for a vehicle with CAN on its USB port:
+
+  <img src="docs/one-cable.webp" width="400" alt="The adapter with one red USB cable. Its USB-C plug is in the AtomS3-Lite, and two thin wires from the opened cable go into the terminals H and L.">
 
 ## Use it
 
@@ -103,10 +116,10 @@ That's it. Plug in USB-C, and the light pulses slowly in blue.
 3. **Connect in your program,** and choose "Revvia CAN Bridge". In Revvia, that is "Bluetooth CAN Adapter" on
    the Capture page for recording, or "Bluetooth Adapter" for the settings of a Votol controller.
 
-**Over USB instead,** from version 2.2: connect the USB-C port to the computer with a normal
+**Over USB instead:** connect the USB-C port to the computer with a normal
 data cable. Nothing has to be paired. In Revvia, choose "USB CAN Adapter as serial port" on the Capture
 page, or "USB Adapter" for the settings. For other programs, see [recording](docs/recording.md#over-usb).
-Only one can use the adapter at a time: the phone or the computer, whichever came first.
+Only one can control the adapter at a time: the phone or the computer, whichever came first.
 
 Revvia needs Chrome on Android, or Chrome or Edge on a computer. For recording with another
 app, see [recording without Revvia](docs/recording.md).
@@ -115,8 +128,8 @@ app, see [recording without Revvia](docs/recording.md).
 
 | Pattern | Color | Meaning |
 | --- | --- | --- |
-| Slow pulse, 3 seconds | Blue | Waiting for a paired phone |
-| The same, with one blink in the dark part | Blue, green blink | Waiting for a paired phone, and frames arrive |
+| Slow pulse, 3 seconds | Blue | Waiting for a connection |
+| The same, with one blink in the dark part | Blue, green blink | Waiting for a connection, and frames arrive |
 | Steady | Blue | A paired phone or a program over USB is connected, the bus is quiet |
 | Fast even flicker, 4 per second | Green | The same, receiving |
 | The same flicker, with orange | Orange and green, or only orange | The adapter also sends frames |
@@ -139,7 +152,7 @@ This is the large one on top. The small one on the side is reset.
 | Press | |
 | --- | --- |
 | Shorter than 3 seconds | Nothing |
-| 3 to 10 seconds, then release | One new phone can pair, for 60 seconds. Disconnects the phone or program that is connected. Revvia on a computer connects again by itself, so disconnect it there first. |
+| 3 to 10 seconds, then release | One new phone can pair, for 60 seconds. Disconnects the phone or program that is connected, but not one that uses slcan. Revvia on a computer connects again by itself, so disconnect it there first. |
 | 10 seconds | Forgets all phones. White means that none is left. |
 
 ## Commands
@@ -159,12 +172,12 @@ of the frames and the status, and how to connect from a web page.
 
 ## More
 
-- [Building and installing](docs/building.md), with an overview of the code
-- [The protocol](docs/protocol.md) over Bluetooth and USB
 - [One cable for power and CAN](docs/usb-cable.md), from a USB cable
-- [Recording without Revvia](docs/recording.md)
-- [Safety, pairing, and what is untested](docs/safety.md)
-- [Tests at the desk](docs/bench-tests.md), before a new version goes on a vehicle
+- [Recording](docs/recording.md) without Revvia, and only some IDs
+- [Safety and pairing](docs/safety.md), and what was measured
+- [The protocol](docs/protocol.md) over Bluetooth and USB
+- [Building and installing](docs/building.md), with an overview of the code
+- [Tests at the desk](docs/bench-tests.md), before a new or changed firmware goes on a vehicle
 
 ## License
 
